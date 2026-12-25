@@ -3,53 +3,40 @@
 Recall lets you stop a coding task in Claude Code and continue it in Codex, or the
 reverse, without explaining the task again.
 
-It is being built in small steps.
+## Installing it
 
-## Connecting it by hand
-
-A one-command installer comes later. Until then, run this inside your copy of this
-repository. It needs [uv](https://docs.astral.sh/uv/getting-started/installation/).
+You need [Claude Code](https://code.claude.com/docs), [Codex](https://learn.chatgpt.com/docs),
+or both, and Git. Then run:
 
 ```bash
-uv tool install --editable .
-claude mcp add --scope user recall -- "$(command -v recall)" mcp --assistant claude-code
-codex mcp add recall -- "$(command -v recall)" mcp --assistant codex
+curl -LsSf https://raw.githubusercontent.com/rajasekarm/recall/main/install.sh | sh
 ```
 
-Then add the two skills, which are written instructions for using Recall well:
+This installs Recall with its own copy of Python, using [uv](https://docs.astral.sh/uv/). It
+looks for the `claude` and `codex` commands, connects each one it finds, and prints every
+file it changed. Run it again to update Recall, or after you install the other assistant.
 
-```bash
-mkdir -p ~/.claude/skills ~/.agents/skills
-for skill in recall-resume recall-handoff; do
-  ln -s "$PWD/src/recall/skills/$skill" ~/.claude/skills/
-  ln -s "$PWD/src/recall/skills/$skill" ~/.agents/skills/
-done
-```
+Two things are left for you:
 
-Last, add the hooks, which save your prompts and the replies. In `~/.claude/settings.json`,
-merge this with what is already there, using the full path that `command -v recall` prints:
+- **Restart** any open Claude Code or Codex session.
+- **In Codex, type `/hooks` and trust Recall's hooks.** Codex asks this for all new hooks.
+  Until you do, handoffs work but Codex sessions are not logged.
 
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "/full/path/recall hook --assistant claude-code", "timeout": 10 }] }
-    ],
-    "Stop": [
-      { "hooks": [{ "type": "command", "command": "/full/path/recall hook --assistant claude-code", "timeout": 10 }] }
-    ],
-    "StopFailure": [
-      { "hooks": [{ "type": "command", "command": "/full/path/recall hook --assistant claude-code", "timeout": 10 }] }
-    ]
-  }
-}
-```
+<details>
+<summary>What the installer changes</summary>
 
-Do the same in `~/.codex/hooks.json` with `--assistant codex` and without `StopFailure`,
-which Codex does not have. Then type `/hooks` in Codex and trust them.
+| What | Claude Code | Codex |
+| --- | --- | --- |
+| Tools | `~/.claude.json` | `~/.codex/config.toml` |
+| Hooks for the work log | `~/.claude/settings.json` | `~/.codex/hooks.json` |
+| Permission to use Recall's two tools without asking | `~/.claude/settings.json` | not needed |
+| Links to the two skills | `~/.claude/skills/` | `~/.agents/skills/` |
 
-If the first command says its folder is not on your `PATH`, run `uv tool update-shell` and
-open a new terminal. Restart any open Claude Code or Codex session.
+It changes only Recall's own entries. Before it changes a hooks or settings file, it keeps a
+copy in `~/.recall/backups/`. If you would rather be asked each time Claude Code uses Recall,
+remove the two `mcp__recall__` lines from `~/.claude/settings.json`.
+
+</details>
 
 **Try a handoff**
 
@@ -80,10 +67,13 @@ password formats are hidden before anything is saved, but this cannot catch ever
 The assistant that resumes a task gives the verdicts in `recall checks`, so treat them as
 an estimate.
 
-## Disconnecting
+## Removing it
 
-To disconnect, run `claude mcp remove --scope user recall`, `codex mcp remove recall` and
-`uv tool uninstall recall`, then delete the four skill links and the hooks.
+`recall uninstall` disconnects both assistants and removes the command, but keeps your tasks
+in case you come back. `recall uninstall --delete-data` deletes them as well. uv stays, because
+other programs may use it.
+
+## Where your data goes
 
 Your tasks are kept in `~/.recall/recall.db` on this machine. Resuming a task sends its
 record to the company behind that assistant.
@@ -97,6 +87,7 @@ Python and the libraries for you, into a `.venv` folder inside this project.
 git clone https://github.com/rajasekarm/recall
 cd recall
 uv run recall --version   # run the command
+uv run recall install     # connect this copy, to try your changes
 uv run pytest             # run the tests
 uv run ruff check .       # look for mistakes
 uv run ruff format .      # tidy the layout
@@ -108,4 +99,5 @@ uv run ruff format .      # tidy the layout
 | `uv.lock` | The exact library versions, so every machine gets the same ones |
 | `src/recall/` | The code |
 | `tests/` | The tests |
+| `install.sh` | The installer that people download |
 | `.github/workflows/tests.yml` | Runs the tests on Linux and macOS for each pull request |
