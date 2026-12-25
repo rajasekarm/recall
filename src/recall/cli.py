@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
-from recall import __version__, git, handoff, hook, install
+from recall import __version__, doctor, git, handoff, hook, install
 from recall.handoff import ASSISTANTS
 from recall.store import RecallError, Store, default_path
 
@@ -49,6 +49,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     connect = commands.add_parser("install", help="connect Recall to Claude Code and Codex")
     connect.set_defaults(run=run_install)
+
+    check = commands.add_parser("doctor", help="check that every part still works")
+    check.set_defaults(run=run_doctor)
 
     remove = commands.add_parser("uninstall", help="undo the install, but keep your tasks")
     remove.add_argument("--delete-data", action="store_true", help="delete all tasks and logs too")
@@ -163,6 +166,14 @@ def run_install(options: argparse.Namespace) -> int:
     print("Claude Code may now use Recall's two tools without asking you each time.")
     print("To undo all of this: recall uninstall")
     return 1 if report.problems else 0
+
+
+def run_doctor(options: argparse.Namespace) -> int:
+    results = doctor.examine()
+    print("\n".join(results.lines))
+    if results.broken:
+        print("\nTo repair the connections, run: recall install")
+    return 1 if results.broken else 0
 
 
 def run_uninstall(options: argparse.Namespace) -> int:

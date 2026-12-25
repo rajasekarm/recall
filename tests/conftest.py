@@ -1,8 +1,11 @@
 import os
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
+from recall import install
 from recall.store import Store
 
 
@@ -59,3 +62,51 @@ def repo(tmp_path):
     repo = Repo(tmp_path.resolve() / "shop")
     repo.commit("Start", app="one", old="going away")
     return repo
+
+
+# Each stand-in writes the same file that the real `mcp add` and `mcp remove` commands do.
+FAKE = """#!{python}
+import json, pathlib, sys
+name = pathlib.Path(sys.argv[0]).name
+home = pathlib.Path({home!r})
+with open(home / "calls", "a") as calls:
+    print(name, *sys.argv[1:], file=calls)
+words = sys.argv[1:]
+adding = words[1] == "add"
+command = words[words.index("--") + 1 :] if adding else []
+if name == "claude":
+    path = home / ".claude.json"
+    data = json.loads(path.read_text()) if path.exists() else {{}}
+    servers = data.setdefault("mcpServers", {{}})
+    servers.pop("recall", None)
+    if adding:
+        servers["recall"] = {{"command": command[0], "args": command[1:]}}
+    path.write_text(json.dumps(data))
+else:
+    path = home / ".codex" / "config.toml"
+    path.parent.mkdir(exist_ok=True)
+    text = ""
+    if adding:
+        text = "[mcp_servers.recall]\\n"
+        text += f"command = {{json.dumps(command[0])}}\\nargs = {{json.dumps(command[1:])}}\\n"
+    path.write_text(text)
+"""
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """A pretend home folder, with stand-ins for claude and codex."""
+    home = tmp_path / "home with space"
+    programs = home / "bin"
+    programs.mkdir(parents=True)
+    for name in ("claude", "codex"):
+        (programs / name).write_text(FAKE.format(python=sys.executable, home=str(home)))
+        (programs / name).chmod(0o755)
+    (programs / "recall").symlink_to(Path(sys.executable).with_name("recall"))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(programs))
+    monkeypatch.setattr(sys, "argv", [str(programs / "recall"), "install"])
+    monkeypatch.setattr(install, "_USUAL_PLACES", ())
+    for name in ("RECALL_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    return home
