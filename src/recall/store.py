@@ -1,0 +1,266 @@
+"""The core of Recall: the one place that reads and writes the SQLite file.
+
+The tools, hooks and terminal commands all go through `Store`, so the rules that keep
+the data safe live here and nowhere else.
+"""
+
+import os
+import sqlite3
+import time
+from dataclasses import dataclass, fields
+from datetime import UTC, datetime
+from pathlib import Path
+
+STATUSES = ("active", "paused", "done")
+
+# How long a process waits when the other assistant is writing at the same moment.
+BUSY_TIMEOUT_MS = 5000
+
+# Each entry moves the database forward by one version. To change the tables, add a new
+# entry at the end. Never edit an old one, because existing files have already run it.
+MIGRATIONS = [
+    """
+    CREATE TABLE tasks (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        project     TEXT NOT NULL,
+        folder      TEXT NOT NULL,
+        branch      TEXT,
+        title       TEXT NOT NULL,
+        goal        TEXT NOT NULL,
+        done        TEXT NOT NULL DEFAULT '',
+        next        TEXT NOT NULL DEFAULT '',
+        failed      TEXT NOT NULL DEFAULT '',
+        how_to_test TEXT NOT NULL DEFAULT '',
+        status      TEXT NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active', 'paused', 'done')),
+        version     INTEGER NOT NULL DEFAULT 1,
+        assistant   TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+    );
+    CREATE INDEX tasks_by_project ON tasks (project, status);
+    """,
+]
+
+
+@dataclass(frozen=True)
+class Location:
+    """Where work happens. `branch` is None outside Git or when no branch is checked out."""
+
+    project: str
+    folder: str
+    branch: str | None
+
+
+@dataclass(frozen=True)
+class Task:
+    """One row of the tasks table. The field names are the column names."""
+
+    id: int
+    project: str
+    folder: str
+    branch: str | None
+    title: str
+    goal: str
+    done: str
+    next: str
+    failed: str
+    how_to_test: str
+    status: str
+    version: int
+    assistant: str
+    created_at: str
+    updated_at: str
+
+
+# The fields an assistant writes. Recall fills in all the others itself.
+ASSISTANT_FIELDS = ("title", "goal", "done", "next", "failed", "how_to_test", "status")
+
+
+class RecallError(Exception):
+    """A problem worth explaining to whoever is using Recall."""
+
+
+class TaskNotFound(RecallError):
+    pass
+
+
+class StaleTask(RecallError):
+    """Someone else saved the task first. `current` is the newer record."""
+
+    def __init__(self, current: Task):
+        super().__init__(f"Task {current.id} has moved on to version {current.version}.")
+        self.current = current
+
+
+def now() -> str:
+    """The time in UTC, in a fixed-width format, so sorting the text sorts by time."""
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def default_path() -> Path:
+    home = os.environ.get("RECALL_HOME")
+    return (Path(home) if home else Path.home() / ".recall") / "recall.db"
+
+
+class Store:
+    def __init__(self, path: Path | None = None):
+        self.path = path or default_path()
+        _create_private_file(self.path)
+        # isolation_level=None means every statement is saved at once. Without it, Python
+        # leaves a write open until commit(), and the other assistant would be locked out.
+        self.db = sqlite3.connect(self.path, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        _use_write_ahead_log(self.db)
+        _migrate(self.db)
+
+    def close(self) -> None:
+        self.db.close()
+
+    def __enter__(self) -> "Store":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def create_task(self, location: Location, assistant: str, **values: str) -> Task:
+        """Start a record. `title` and `goal` are required, the other fields are optional."""
+        _check_values(values)
+        for name in ("title", "goal"):
+            if not values.get(name, "").strip():
+                raise RecallError(f"A new task needs a {name}.")
+        created = now()
+        row = {
+            **values,
+            "project": location.project,
+            "folder": location.folder,
+            "branch": location.branch,
+            "assistant": assistant,
+            "created_at": created,
+            "updated_at": created,
+        }
+        columns = ", ".join(row)
+        slots = ", ".join(f":{name}" for name in row)
+        cursor = self.db.execute(f"INSERT INTO tasks ({columns}) VALUES ({slots})", row)
+        return self.get_task(cursor.lastrowid)
+
+    def update_task(
+        self, task_id: int, version: int, location: Location, assistant: str, **values: str
+    ) -> Task:
+        """Change only the fields given, if `version` is still the newest one.
+
+        The version check and the write are one SQL statement. If they were two, the other
+        assistant could save between them and its update would be lost.
+        """
+        _check_values(values)
+        for name in ("title", "goal"):
+            if name in values and not values[name].strip():
+                raise RecallError(f"The {name} cannot be empty.")
+        task = self.get_task(task_id)
+        if task.project != location.project:
+            raise RecallError(
+                f"Task {task_id} belongs to {task.project}, not to {location.project}."
+            )
+        row = {
+            **values,
+            "folder": location.folder,
+            "branch": location.branch,
+            "assistant": assistant,
+            "updated_at": now(),
+        }
+        changes = ", ".join(f"{name} = :{name}" for name in row)
+        cursor = self.db.execute(
+            f"UPDATE tasks SET {changes}, version = version + 1 "
+            "WHERE id = :task_id AND version = :expected_version",
+            {**row, "task_id": task_id, "expected_version": version},
+        )
+        current = self.get_task(task_id)
+        if cursor.rowcount == 0:
+            raise StaleTask(current)
+        return current
+
+    def get_task(self, task_id: int) -> Task:
+        row = self.db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise TaskNotFound(f"There is no task {task_id}.")
+        return _to_task(row)
+
+    def list_tasks(self, project: str | None = None, include_done: bool = False) -> list[Task]:
+        """Tasks with the most recently updated first, from every project unless one is given."""
+        rows = self.db.execute(
+            """
+            SELECT * FROM tasks
+            WHERE (:project IS NULL OR project = :project)
+              AND (:include_done OR status != 'done')
+            ORDER BY updated_at DESC, id DESC
+            """,
+            {"project": project, "include_done": include_done},
+        )
+        return [_to_task(row) for row in rows]
+
+    def delete_task(self, task_id: int) -> None:
+        if self.db.execute("DELETE FROM tasks WHERE id = ?", (task_id,)).rowcount == 0:
+            raise TaskNotFound(f"There is no task {task_id}.")
+
+
+def _to_task(row: sqlite3.Row) -> Task:
+    return Task(**{field.name: row[field.name] for field in fields(Task)})
+
+
+def _check_values(values: dict[str, str]) -> None:
+    # The names go into the SQL text, so only names from our own list may pass.
+    unknown = set(values) - set(ASSISTANT_FIELDS)
+    if unknown:
+        raise TypeError(f"Unknown task fields: {', '.join(sorted(unknown))}")
+    if values.get("status", "active") not in STATUSES:
+        raise RecallError(f"Status must be one of: {', '.join(STATUSES)}.")
+
+
+def _create_private_file(path: Path) -> None:
+    """Create the file so that only this user account can open it.
+
+    SQLite gives its extra -wal and -shm files the same permissions as the main file.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+
+
+def _use_write_ahead_log(db: sqlite3.Connection) -> None:
+    """Let one process read while another writes. The setting is remembered in the file."""
+    deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
+    while db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+        try:
+            db.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.OperationalError:
+            # SQLite does not always wait by itself for this one change, so we do.
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.02)
+
+
+def _migrate(db: sqlite3.Connection) -> None:
+    """Bring the tables up to date. SQLite keeps our version number in `user_version`."""
+    if _schema_version(db) == len(MIGRATIONS):
+        return
+    # BEGIN IMMEDIATE takes the write lock first, so if both assistants start together,
+    # one migrates and the other waits, then finds the work already done.
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        version = _schema_version(db)
+        if version > len(MIGRATIONS):
+            raise RecallError(
+                "This Recall is older than its database. Install the latest version of Recall."
+            )
+        for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
+            for statement in script.split(";"):
+                db.execute(statement)
+            db.execute(f"PRAGMA user_version = {number}")
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+
+
+def _schema_version(db: sqlite3.Connection) -> int:
+    return db.execute("PRAGMA user_version").fetchone()[0]
