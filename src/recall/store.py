@@ -40,6 +40,8 @@ MIGRATIONS = [
     );
     CREATE INDEX tasks_by_project ON tasks (project, status);
     """,
+    # The state of the project when the task was last saved, as JSON from git.Snapshot.
+    "ALTER TABLE tasks ADD COLUMN snapshot TEXT",
 ]
 
 
@@ -71,6 +73,7 @@ class Task:
     assistant: str
     created_at: str
     updated_at: str
+    snapshot: str | None
 
 
 # The fields an assistant writes. Recall fills in all the others itself.
@@ -124,7 +127,9 @@ class Store:
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    def create_task(self, location: Location, assistant: str, **values: str) -> Task:
+    def create_task(
+        self, location: Location, assistant: str, snapshot: str | None = None, **values: str
+    ) -> Task:
         """Start a record. `title` and `goal` are required, the other fields are optional."""
         _check_values(values)
         for name in ("title", "goal"):
@@ -137,6 +142,7 @@ class Store:
             "folder": location.folder,
             "branch": location.branch,
             "assistant": assistant,
+            "snapshot": snapshot,
             "created_at": created,
             "updated_at": created,
         }
@@ -146,7 +152,13 @@ class Store:
         return self.get_task(cursor.lastrowid)
 
     def update_task(
-        self, task_id: int, version: int, location: Location, assistant: str, **values: str
+        self,
+        task_id: int,
+        version: int,
+        location: Location,
+        assistant: str,
+        snapshot: str | None = None,
+        **values: str,
     ) -> Task:
         """Change only the fields given, if `version` is still the newest one.
 
@@ -167,6 +179,7 @@ class Store:
             "folder": location.folder,
             "branch": location.branch,
             "assistant": assistant,
+            "snapshot": snapshot,
             "updated_at": now(),
         }
         changes = ", ".join(f"{name} = :{name}" for name in row)
