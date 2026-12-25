@@ -6,6 +6,7 @@ import pytest
 
 from recall import __version__
 from recall.cli import main
+from recall.store import Location
 
 
 def test_version_is_printed(capsys):
@@ -33,3 +34,65 @@ def test_command_is_installed():
     command = Path(sys.executable).with_name("recall")
     result = subprocess.run([command, "--version"], capture_output=True, text=True, check=True)
     assert result.stdout == f"recall {__version__}\n"
+
+
+SHOP = Location(project="/code/shop", folder="/code/shop", branch="login")
+
+
+@pytest.fixture
+def task(store):
+    return store.create_task(SHOP, "codex", title="Google login", goal="Sign in with Google")
+
+
+def test_tasks_shows_this_project_only(repo, store, task, monkeypatch, capsys):
+    monkeypatch.chdir(repo.path)
+    assert main(["tasks"]) == 0
+    assert "No tasks in this project" in capsys.readouterr().out
+
+    here = Location(project=str(repo.path), folder=str(repo.path), branch="main")
+    store.create_task(here, "codex", title="Dark mode", goal="Add it")
+    main(["tasks"])
+    assert capsys.readouterr().out == (
+        "- Task 2: Dark mode (active, branch main, saved by Codex just now)\n"
+    )
+
+
+def test_tasks_all_groups_by_project(store, task, capsys):
+    main(["tasks", "--all"])
+    assert capsys.readouterr().out.startswith("/code/shop\n- Task 1: Google login")
+
+
+def test_show(task, capsys):
+    assert main(["show", "1"]) == 0
+    assert "Goal: Sign in with Google" in capsys.readouterr().out
+
+
+def test_missing_task_is_one_line_not_a_crash(capsys):
+    assert main(["show", "9"]) == 1
+    assert capsys.readouterr().err == "recall: There is no task 9.\n"
+
+
+@pytest.mark.parametrize(("answer", "left"), [("y", 0), ("", 1), ("no", 1)])
+def test_delete_asks_first(store, task, monkeypatch, answer, left):
+    monkeypatch.setattr("builtins.input", lambda _: answer)
+    main(["delete", "1"])
+    assert len(store.list_tasks()) == left
+
+
+def test_delete_without_asking(store, task):
+    assert main(["delete", "1", "--yes"]) == 0
+    assert store.list_tasks() == []
+
+
+def test_checks(store, task, capsys):
+    main(["checks"])
+    assert "No records have been checked" in capsys.readouterr().out
+
+    store.add_check(1, 1, "codex", "claude-code", "correct", None)
+    store.add_check(1, 2, "codex", "claude-code", "wrong", "No callback route")
+    main(["checks"])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "2 checked: 1 correct, 0 incomplete, 1 wrong"
+    assert lines[1].endswith(
+        "task 1, wrong (written by Codex, checked by Claude Code): No callback route"
+    )

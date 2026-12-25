@@ -40,6 +40,20 @@ open a new terminal. Restart any open Claude Code or Codex session.
 It works the same the other way round, with `$recall-handoff` in Codex and `/recall-resume`
 in Claude Code.
 
+## Seeing what is saved
+
+| Command | What it does |
+| --- | --- |
+| `recall tasks` | Lists the open tasks of this project. Add `--all` or `--done` for more |
+| `recall show 3` | Shows everything saved about task 3 |
+| `recall delete 3` | Deletes task 3 for good |
+| `recall checks` | Shows how often a resumed record was correct, incomplete or wrong |
+
+The assistant that resumes a task gives the verdicts in `recall checks`, so treat them as
+an estimate.
+
+## Disconnecting
+
 To disconnect, run `claude mcp remove --scope user recall`, `codex mcp remove recall` and
 `uv tool uninstall recall`, then delete the four skill links.
 

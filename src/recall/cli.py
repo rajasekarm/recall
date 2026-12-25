@@ -1,10 +1,15 @@
 """The `recall` terminal command."""
 
 import argparse
+import sqlite3
+import sys
+from collections import Counter
 from collections.abc import Sequence
+from pathlib import Path
 
-from recall import __version__
+from recall import __version__, git, handoff
 from recall.handoff import ASSISTANTS
+from recall.store import RecallError, Store
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -15,10 +20,83 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"recall {__version__}")
     commands = parser.add_subparsers(title="commands", metavar="<command>")
 
+    tasks = commands.add_parser("tasks", help="list the tasks of this project")
+    tasks.add_argument("--all", action="store_true", help="include every project")
+    tasks.add_argument("--done", action="store_true", help="include finished tasks")
+    tasks.set_defaults(run=run_tasks)
+
+    show = commands.add_parser("show", help="show everything saved about one task")
+    show.add_argument("task_id", type=int)
+    show.set_defaults(run=run_show)
+
+    delete = commands.add_parser("delete", help="delete one task for good")
+    delete.add_argument("task_id", type=int)
+    delete.add_argument("--yes", action="store_true", help="do not ask first")
+    delete.set_defaults(run=run_delete)
+
+    checks = commands.add_parser("checks", help="show how often resumed records were right")
+    checks.set_defaults(run=run_checks)
+
     mcp = commands.add_parser("mcp", help="run the tools (started by the assistant, not by you)")
     mcp.add_argument("--assistant", required=True, choices=ASSISTANTS)
     mcp.set_defaults(run=run_mcp)
     return parser
+
+
+def run_tasks(options: argparse.Namespace) -> int:
+    with Store() as store:
+        project = None if options.all else git.locate(Path.cwd()).project
+        tasks = store.list_tasks(project=project, include_done=options.done)
+    if not tasks:
+        print("No tasks." if options.all else "No tasks in this project. Try: recall tasks --all")
+    folder = None
+    for task in sorted(tasks, key=lambda task: task.project) if options.all else tasks:
+        if options.all and task.project != folder:
+            folder = task.project
+            print(folder)
+        print(handoff.summary(task))
+    return 0
+
+
+def run_show(options: argparse.Namespace) -> int:
+    with Store() as store:
+        print(handoff.record(store.get_task(options.task_id)))
+    return 0
+
+
+def run_delete(options: argparse.Namespace) -> int:
+    with Store() as store:
+        task = store.get_task(options.task_id)
+        if not options.yes:
+            print(handoff.summary(task))
+            if input("Delete it for good? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("Kept.")
+                return 1
+        store.delete_task(task.id)
+    print(f"Deleted task {task.id}.")
+    return 0
+
+
+def run_checks(options: argparse.Namespace) -> int:
+    with Store() as store:
+        checks = store.list_checks()
+    if not checks:
+        print("No records have been checked yet. This fills up as tasks are resumed.")
+        return 0
+    counts = Counter(check.verdict for check in checks)
+    print(
+        f"{len(checks)} checked: {counts['correct']} correct, "
+        f"{counts['incomplete']} incomplete, {counts['wrong']} wrong"
+    )
+    for check in checks:
+        if check.verdict != "correct":
+            print(
+                f"- {check.created_at[:10]}, task {check.task_id}, {check.verdict} "
+                f"(written by {handoff.assistant_name(check.author)}, "
+                f"checked by {handoff.assistant_name(check.checker)}): "
+                f"{check.note or 'no note'}"
+            )
+    return 0
 
 
 def run_mcp(options: argparse.Namespace) -> int:
@@ -36,4 +114,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if "run" not in options:
         parser.print_help()
         return 0
-    return options.run(options)
+    try:
+        return options.run(options)
+    except (RecallError, sqlite3.Error) as error:
+        print(f"recall: {error}", file=sys.stderr)
+        return 1

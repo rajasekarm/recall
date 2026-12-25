@@ -23,6 +23,8 @@ def save(
     folder: str,
     task_id: int | None = None,
     version: int | None = None,
+    record_check: str | None = None,
+    check_note: str | None = None,
     **values: str | None,
 ) -> str:
     """Create a task, or update it when `task_id` is given."""
@@ -34,7 +36,10 @@ def save(
         lines = [f"Created task {task.id}, version {task.version}."]
     else:
         # With no version given, no real version matches, so the newest record comes back.
+        author = store.get_task(task_id).assistant
         task = store.update_task(task_id, version or 0, location, assistant, snapshot, **given)
+        if record_check:
+            store.add_check(task_id, version or 0, author, assistant, record_check, check_note)
         lines = [f"Saved task {task.id}, now version {task.version}."]
     lines.append(f"Use task_id {task.id} and version {task.version} for the next update.")
     if problem:
@@ -46,7 +51,7 @@ def save(
                 "\nOther open tasks on this branch. If one of them is the same work, update it "
                 "instead and mark this one done:"
             )
-            lines += [_summary(other) for other in others]
+            lines += [summary(other) for other in others]
     return _clean("\n".join(lines))
 
 
@@ -67,7 +72,7 @@ def resume(store: Store, folder: str, task_id: int | None = None) -> str:
         if not tasks:
             return f"Recall has no open tasks for {location.project}."
         heading = f"No open task on {_branch(location.branch)}. This project has others:"
-    lines = [NOTES_LABEL, "", heading, *map(_summary, tasks), ""]
+    lines = [NOTES_LABEL, "", heading, *map(summary, tasks), ""]
     lines.append("Ask the user which one to continue, then call resume_task with its task_id.")
     return _clean("\n".join(lines))
 
@@ -77,8 +82,8 @@ def explain_stale(stale: StaleTask) -> str:
     task = stale.current
     return _clean(
         f"Not saved. Task {task.id} is now at version {task.version}, saved by "
-        f"{_name(task.assistant)} {_age(task.updated_at)}. Merge your update into the record "
-        f"below, then save again with version {task.version}.\n\n{NOTES_LABEL}\n\n{_record(task)}"
+        f"{assistant_name(task.assistant)} {_age(task.updated_at)}. Merge your update into the "
+        f"record below, then save again with version {task.version}.\n\n{NOTES_LABEL}\n\n{record(task)}"
     )
 
 
@@ -100,10 +105,10 @@ def _snapshot(location: Location) -> tuple[str | None, str | None]:
 
 
 def _full(task: Task, location: Location) -> str:
-    return "\n\n".join([NOTES_LABEL, _record(task), _git_report(task, location)])
+    return "\n\n".join([NOTES_LABEL, record(task), _git_report(task, location)])
 
 
-def _record(task: Task) -> str:
+def record(task: Task) -> str:
     lines = [f"Task {task.id}, version {task.version}, {task.status}"]
     for label, text in [
         ("Title", task.title),
@@ -116,7 +121,7 @@ def _record(task: Task) -> str:
         text = text.strip() or "(nothing saved)"
         lines.append(f"{label}:\n{text}" if "\n" in text else f"{label}: {text}")
     lines.append(
-        f"Saved by {_name(task.assistant)} {_age(task.updated_at)}, "
+        f"Saved by {assistant_name(task.assistant)} {_age(task.updated_at)}, "
         f"on {_branch(task.branch)}, in {task.folder}"
     )
     return "\n".join(lines)
@@ -158,14 +163,14 @@ def _git_report(task: Task, location: Location) -> str:
     return "\n".join(lines)
 
 
-def _summary(task: Task) -> str:
+def summary(task: Task) -> str:
     return (
         f"- Task {task.id}: {task.title} ({task.status}, {_branch(task.branch)}, "
-        f"saved by {_name(task.assistant)} {_age(task.updated_at)})"
+        f"saved by {assistant_name(task.assistant)} {_age(task.updated_at)})"
     )
 
 
-def _name(assistant: str) -> str:
+def assistant_name(assistant: str) -> str:
     return ASSISTANTS.get(assistant, assistant)
 
 
