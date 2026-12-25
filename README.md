@@ -19,8 +19,8 @@ file it changed. Run it again to update Recall, or after you install the other a
 Two things are left for you:
 
 - **Restart** any open Claude Code or Codex session.
-- **In Codex, type `/hooks` and trust Recall's hooks.** Codex asks this for all new hooks.
-  Until you do, handoffs work but Codex sessions are not logged.
+- **In Codex, trust Recall's hooks.** Codex asks about all new hooks when it starts, or you
+  can type `/hooks`. Until you do, handoffs work but Codex sessions are not logged.
 
 <details>
 <summary>What the installer changes</summary>
