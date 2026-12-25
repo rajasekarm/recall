@@ -115,14 +115,17 @@ def build_server(assistant: str) -> MCPServer:
         task_id: Annotated[
             int | None, Field(description="Leave out to find the task for the current branch")
         ] = None,
+        more_log: Annotated[
+            bool, Field(description="Include older prompts and replies, if the notes fall short")
+        ] = False,
     ) -> str:
-        """Read the record of an earlier task, and what changed in Git since it was saved.
+        """Read the record of an earlier task, and what was said and changed since it was saved.
 
         Returns a list to choose from if it is not clear which task is meant. Check the record
         against the code before you rely on it.
         """
         with _store() as store:
-            return handoff.resume(store, folder, task_id)
+            return handoff.resume(store, assistant, folder, task_id, more_log)
 
     return server
 

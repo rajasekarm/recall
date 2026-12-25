@@ -325,6 +325,21 @@ class Store:
         ).fetchall()
         return [LogEntry(**dict(row)) for row in reversed(rows)]
 
+    def log_since(self, project: str, branch: str | None, since: str) -> list[LogEntry]:
+        """What was logged on one branch after a moment, oldest first."""
+        rows = self.db.execute(
+            # IS works like = but also matches when there is no branch.
+            "SELECT * FROM log WHERE project = ? AND branch IS ? AND created_at > ? ORDER BY id",
+            (project, branch, since),
+        )
+        return [LogEntry(**dict(row)) for row in rows]
+
+    def has_log(self, project: str, assistant: str) -> bool:
+        found = self.db.execute(
+            "SELECT 1 FROM log WHERE project = ? AND assistant = ? LIMIT 1", (project, assistant)
+        )
+        return found.fetchone() is not None
+
     def delete_log(self, project: str) -> int:
         """Delete a project's whole log, and return how many entries there were."""
         return self.db.execute("DELETE FROM log WHERE project = ?", (project,)).rowcount
