@@ -18,11 +18,20 @@ from pydantic import Field
 from recall import __version__, handoff
 from recall.store import RecallError, StaleTask, Store
 
+# Codex may only look at the first 512 characters, so the essentials come first.
 INSTRUCTIONS = """\
-Recall keeps a record of where a coding task stands, so that Claude Code and Codex can \
-continue each other's work. When the user asks to continue earlier work, call resume_task \
-first. When you start a task that takes more than one step, call save_task, and update it \
-as the work moves on.
+Recall keeps a record of where a coding task stands, so Claude Code and Codex can continue \
+each other's work. A session can stop without warning, so save during the work, not at the end.
+
+- To continue earlier work, call resume_task first, then check its notes against the code.
+- When you start a task that takes several steps, call save_task with a title and goal.
+- Update it after each finished step, when an approach fails, and when the goal changes.
+- Set status to done when the user's goal is met.
+
+Each update needs the version from your last save. If an update is refused, someone else saved \
+first: merge the newer record it returns, then try again. Keep each field short, and make "next" \
+exact enough for someone who has not seen this conversation. Do this without asking the user or \
+announcing every save. Do not create records for questions or for changes that take one step.
 """
 
 Folder = Annotated[str, Field(description="Full path of the folder you are working in")]
