@@ -83,7 +83,8 @@ def explain_stale(stale: StaleTask) -> str:
     return _clean(
         f"Not saved. Task {task.id} is now at version {task.version}, saved by "
         f"{assistant_name(task.assistant)} {_age(task.updated_at)}. Merge your update into the "
-        f"record below, then save again with version {task.version}.\n\n{NOTES_LABEL}\n\n{record(task)}"
+        f"record below, then save again with version {task.version}.\n\n{NOTES_LABEL}\n\n"
+        f"{record(task)}"
     )
 
 
