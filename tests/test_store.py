@@ -155,14 +155,16 @@ def test_snapshot_is_replaced_on_every_save(store):
     assert store.update_task(task.id, 1, LOGIN, "codex", snapshot=None).snapshot is None
 
 
-def test_older_database_is_upgraded_and_keeps_its_tasks(recall_home, monkeypatch):
-    with monkeypatch.context() as patch:
-        patch.setattr(store_module, "MIGRATIONS", store_module.MIGRATIONS[:1])
-        with Store() as store:
-            store.db.execute(
-                "INSERT INTO tasks (project, folder, title, goal, assistant, created_at,"
-                " updated_at) VALUES ('/p', '/p', 'Old task', 'g', 'codex', 't', 't')"
-            )
+def test_older_database_is_upgraded_and_keeps_its_tasks(recall_home):
+    recall_home.mkdir()
+    old = sqlite3.connect(recall_home / "recall.db")
+    old.executescript(store_module.MIGRATIONS[0] + "PRAGMA user_version = 1;")
+    old.execute(
+        "INSERT INTO tasks (project, folder, title, goal, assistant, created_at, updated_at)"
+        " VALUES ('/p', '/p', 'Old task', 'g', 'codex', 't', 't')"
+    )
+    old.commit()
+    old.close()
     with Store() as store:
         assert [task.title for task in store.list_tasks()] == ["Old task"]
 
