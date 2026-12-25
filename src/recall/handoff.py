@@ -168,9 +168,7 @@ def _show_log(entries: list[LogEntry], more: bool) -> str:
         if space < 0:
             break
         shown.insert(0, text)
-    heading = "What was said since then, oldest first:"
-    if more:
-        heading = "What was said on this branch, oldest first:"
+    heading = "What was said, oldest first:"
     if len(shown) < len(entries):
         heading += f" (the latest {len(shown)} of {len(entries)} entries"
         heading += ")" if more else ". Set more_log to see more)"
