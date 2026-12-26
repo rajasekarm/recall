@@ -9,10 +9,17 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from recall import handoff, hook, install
+from recall import embedding, handoff, hook, install
 from recall.store import LOG_DAYS, RecallError, Store, now
 
-TOOLS = {"save_task", "resume_task", "save_fact", "search_facts", "forget_fact"}
+TOOLS = {
+    "save_task",
+    "resume_task",
+    "search_history",
+    "save_fact",
+    "search_facts",
+    "forget_fact",
+}
 START_SECONDS = 20
 
 
@@ -47,6 +54,7 @@ def examine() -> Results:
         results.bad(f"the database could not be opened: {error}")
     else:
         results.good(f"the database works, tasks saved: {count}")
+        _check_search(results)
     _check_hook_errors(results)
 
     found = 0
@@ -64,6 +72,18 @@ def examine() -> Results:
     if not found:
         results.bad("neither the claude nor the codex command was found")
     return results
+
+
+def _check_search(results: Results) -> None:
+    """Search quietly falls back to words, so this is where the reason shows up."""
+    try:
+        with Store() as store:
+            store.load_vector_functions()
+            embedding.load().embed("hello")
+    except Exception as error:
+        results.bad(f"search only compares words, not meaning: {_reason(error)}")
+    else:
+        results.good("search finds words and meaning")
 
 
 def _check_server(assistant: install.Assistant, results: Results) -> None:

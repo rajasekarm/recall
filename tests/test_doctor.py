@@ -5,14 +5,20 @@ import os
 
 import pytest
 
-from recall import doctor, hook, install
+from recall import doctor, embedding, hook, install
 from recall.cli import main
 from recall.store import Location, Store
 
 
+class Model:
+    def embed(self, text):
+        return b""
+
+
 @pytest.fixture
-def installed(home):
+def installed(home, monkeypatch):
     assert install.install().problems == []
+    monkeypatch.setattr(embedding, "load", Model)
     return home
 
 
@@ -39,6 +45,16 @@ def test_everything_works(installed, capsys):
     assert output.count("the skills are in place") == 2
     assert output.count("last logged just now") == 2
     assert output.count("facts last loaded just now") == 2
+
+
+def test_a_missing_model_is_reported(installed, no_start, monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setenv("RECALL_HOME", str(installed / "elsewhere"))
+    lines = doctor.examine().lines
+    assert (
+        "  PROBLEM  search only compares words, not meaning: the search model is not downloaded"
+        in lines
+    )
 
 
 def test_untrusted_codex_hooks_get_a_hint(installed, no_start):
@@ -95,7 +111,8 @@ def test_unreadable_files(installed, no_start):
     assert "~/.codex/config.toml could not be read" in text
 
 
-def test_missing_assistant_is_not_a_problem(home, no_start):
+def test_missing_assistant_is_not_a_problem(home, no_start, monkeypatch):
+    monkeypatch.setattr(embedding, "load", Model)
     (home / "bin/codex").unlink()
     install.install()
     results = doctor.examine()

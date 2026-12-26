@@ -40,6 +40,7 @@ def test_both_assistants_are_connected(home):
         "allow": [
             "mcp__recall__save_task",
             "mcp__recall__resume_task",
+            "mcp__recall__search_history",
             "mcp__recall__search_facts",
         ],
         "ask": ["mcp__recall__save_fact", "mcp__recall__forget_fact"],
@@ -63,7 +64,7 @@ def test_installing_again_changes_nothing(home):
 
     assert everything(home) == before
     assert (home / "calls").read_text() == calls
-    assert report.lines.count("  already up to date") == 2
+    assert report.lines.count("  already up to date") == 3
 
 
 def test_uninstall_restores_what_was_there(home):
@@ -221,3 +222,14 @@ def test_uninstall_keeps_tasks_unless_told_otherwise(home, monkeypatch, capsys):
 
     main(["uninstall", "--delete-data", "--yes"])
     assert not (home / ".recall").exists()
+
+
+def test_no_network_only_costs_the_search_by_meaning(home, fetch, capsys):
+    fetch.files = None
+    assert main(["install"]) == 1
+    output = capsys.readouterr().out
+    assert "NOT DONE: no network in tests. Until you install again, search only" in output
+    assert "connected the tools" in output
+
+    install.uninstall()
+    assert not (home / ".recall" / "models").exists()
