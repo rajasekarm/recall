@@ -1,7 +1,7 @@
 # Recall
 
-Recall lets you stop a coding task in Claude Code and continue it in Codex, or the
-reverse, without explaining the task again.
+Recall is a memory that Claude Code and Codex share. You can stop a coding task in one and
+continue it in the other, and tell either one a fact that both will know from then on.
 
 ## Installing it
 
@@ -20,7 +20,8 @@ Two things are left for you:
 
 - **Restart** any open Claude Code or Codex session.
 - **In Codex, trust Recall's hooks.** Codex asks about all new hooks when it starts, or you
-  can type `/hooks`. Until you do, handoffs work but Codex sessions are not logged.
+  can type `/hooks`. Until you do, handoffs work, but Codex sessions are not logged and do not
+  start with your facts. An update can add a hook, and then Codex asks about the new one.
 
 <details>
 <summary>What the installer changes</summary>
@@ -28,13 +29,14 @@ Two things are left for you:
 | What | Claude Code | Codex |
 | --- | --- | --- |
 | Tools | `~/.claude.json` | `~/.codex/config.toml` |
-| Hooks for the work log | `~/.claude/settings.json` | `~/.codex/hooks.json` |
-| Permission to use Recall's two tools without asking | `~/.claude/settings.json` | not needed |
-| Links to the two skills | `~/.claude/skills/` | `~/.agents/skills/` |
+| Hooks for the work log and facts | `~/.claude/settings.json` | `~/.codex/hooks.json` |
+| Permission to save and resume tasks without asking | `~/.claude/settings.json` | not needed |
+| Links to the three skills | `~/.claude/skills/` | `~/.agents/skills/` |
 
 It changes only Recall's own entries. Before it changes a hooks or settings file, it keeps a
-copy in `~/.recall/backups/`. If you would rather be asked each time Claude Code uses Recall,
-remove the two `mcp__recall__` lines from `~/.claude/settings.json`.
+copy in `~/.recall/backups/`. Under `permissions` in `~/.claude/settings.json`, the
+`mcp__recall__` lines in `allow` run without asking, and those in `ask` always ask. You can
+move a line to the other list, and an update leaves it where you put it.
 
 </details>
 
@@ -49,6 +51,20 @@ remove the two `mcp__recall__` lines from `~/.claude/settings.json`.
 It works the same the other way round, with `$recall-handoff` in Codex and `/recall-resume`
 in Claude Code.
 
+## Remembering facts
+
+A fact is something that stays true between tasks, such as "use uv, not pip" or "ask before
+every commit". Say "remember that ..." in either assistant, or run `/recall-save` in Claude
+Code or `$recall-save` in Codex.
+
+- **Nothing is saved without your yes.** An assistant may suggest a fact, and both ask for
+  your approval before they save, change or forget one. The exception is Codex with approvals
+  turned off: then only its instructions tell it to ask.
+- **A fact is for one project** unless you say that it is for all of them.
+- **New sessions start with your facts**, up to about 1,500 tokens of them. The rest are found
+  by search.
+- **A corrected fact keeps its old text**, which `recall fact 3` shows.
+
 ## Seeing what is saved
 
 | Command | What it does |
@@ -56,6 +72,8 @@ in Claude Code.
 | `recall tasks` | Lists the open tasks of this project. Add `--all` or `--done` for more |
 | `recall show 3` | Shows everything saved about task 3 |
 | `recall delete 3` | Deletes task 3 for good |
+| `recall facts` | Lists what both assistants know in this project. Add `--all` for every project and forgotten facts |
+| `recall fact 3` | Shows fact 3 and what it said before. Add `--delete` to delete it for good |
 | `recall checks` | Shows how often a resumed record was correct, incomplete or wrong |
 | `recall log` | Shows the latest logged prompts and replies of this project |
 | `recall log --delete` | Deletes the whole log of this project |
@@ -70,14 +88,14 @@ an estimate.
 
 ## Removing it
 
-`recall uninstall` disconnects both assistants and removes the command, but keeps your tasks
+`recall uninstall` disconnects both assistants and removes the command, but keeps your data
 in case you come back. `recall uninstall --delete-data` deletes them as well. uv stays, because
 other programs may use it.
 
 ## Where your data goes
 
-Your tasks are kept in `~/.recall/recall.db` on this machine. Resuming a task sends its
-record to the company behind that assistant.
+Your tasks and facts are kept in `~/.recall/recall.db` on this machine. Resuming a task sends
+its record to the company behind that assistant, and starting a session sends the facts.
 
 ## Working on Recall
 

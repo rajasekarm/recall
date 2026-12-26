@@ -36,7 +36,7 @@ def test_everything_works(installed, capsys):
     output = capsys.readouterr().out
     assert output.count("the tools start and answer") == 2
     assert output.count("the hooks are in place") == 2
-    assert output.count("both skills are in place") == 2
+    assert output.count("the skills are in place") == 2
     assert output.count("last logged just now") == 2
     assert output.count("facts last loaded just now") == 2
 
@@ -65,7 +65,7 @@ def test_nothing_is_connected(home, no_start, capsys):
     output = capsys.readouterr().out
     assert output.count("the tools are not connected") == 2
     assert "missing hooks: SessionStart, UserPromptSubmit, Stop, StopFailure" in output
-    assert "missing skills: recall-resume, recall-handoff" in output
+    assert "missing skills: recall-resume, recall-handoff, recall-save" in output
     assert "run: recall install" in output
 
 

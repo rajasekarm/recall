@@ -118,7 +118,7 @@ def _check_skills(assistant: install.Assistant, results: Results) -> None:
     if missing:
         results.bad(f"missing skills: {', '.join(missing)}")
     else:
-        results.good("both skills are in place")
+        results.good("the skills are in place")
 
 
 def _check_hooks(assistant: install.Assistant, results: Results) -> bool:

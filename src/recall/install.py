@@ -19,8 +19,13 @@ from pathlib import Path
 from recall.store import RecallError, default_path, now
 
 SERVER = "recall"
-SKILLS = ("recall-resume", "recall-handoff")
-TOOL_PERMISSIONS = ("mcp__recall__save_task", "mcp__recall__resume_task")
+SKILLS = ("recall-resume", "recall-handoff", "recall-save")
+# In Claude Code, "ask" wins over every "allow", and it also asks in auto mode. A fact guides
+# all later sessions, so changing one always takes your yes.
+TOOL_PERMISSIONS = {
+    "allow": ("mcp__recall__save_task", "mcp__recall__resume_task", "mcp__recall__search_facts"),
+    "ask": ("mcp__recall__save_fact", "mcp__recall__forget_fact"),
+}
 HOOK_TIMEOUT_SECONDS = 10
 
 # Finds Recall's own hooks among yours: ".../recall hook --assistant codex".
@@ -255,8 +260,12 @@ def _add_ours(settings: dict, assistant: Assistant, recall: Path) -> None:
             _remove_hooks(hooks, event)
             hooks.setdefault(event, []).append({"hooks": [hook]})
     if assistant.id == "claude-code":
-        allowed = settings.setdefault("permissions", {}).setdefault("allow", [])
-        allowed += [tool for tool in TOOL_PERMISSIONS if tool not in allowed]
+        permissions = settings.setdefault("permissions", {})
+        # A tool that you moved to another list stays where you put it.
+        placed = [rule for kind in ("allow", "ask", "deny") for rule in permissions.get(kind, [])]
+        for kind, tools in TOOL_PERMISSIONS.items():
+            if new := [tool for tool in tools if tool not in placed]:
+                permissions.setdefault(kind, []).extend(new)
 
 
 def _remove_ours(settings: dict) -> None:
@@ -266,12 +275,14 @@ def _remove_ours(settings: dict) -> None:
     if "hooks" in settings and not hooks:
         del settings["hooks"]
     permissions = settings.get("permissions", {})
-    if "allow" in permissions:
-        kept = [tool for tool in permissions["allow"] if tool not in TOOL_PERMISSIONS]
-        if kept != permissions["allow"]:
-            permissions["allow"] = kept
+    ours = {tool for tools in TOOL_PERMISSIONS.values() for tool in tools}
+    for kind in ("allow", "ask", "deny"):
+        rules = permissions.get(kind, [])
+        kept = [tool for tool in rules if tool not in ours]
+        if kept != rules:
+            permissions[kind] = kept
             if not kept:
-                del permissions["allow"]
+                del permissions[kind]
             if not permissions:
                 del settings["permissions"]
 

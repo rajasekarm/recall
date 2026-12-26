@@ -1,7 +1,7 @@
 [project]
 name = "recall"
 version = "0.1.0"
-description = "Hand a coding task over between Claude Code and Codex"
+description = "Shared memory for Claude Code and Codex"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
