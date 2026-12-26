@@ -6,6 +6,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=2.4,<3",
+    # Search by meaning. sqlite-vec is before version 1, so its exact version is fixed.
+    "numpy>=2",
+    "onnxruntime>=1.24,<2",
+    "sqlite-vec==0.1.9",
+    "tokenizers>=1.0,<2",
 ]
 
 [project.scripts]
