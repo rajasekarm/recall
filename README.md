@@ -58,9 +58,11 @@ A fact is something that stays true between tasks, such as "use uv, not pip" or 
 every commit". Say "remember that ..." in either assistant, or run `/recall-save` in Claude
 Code or `$recall-save` in Codex.
 
-- **Nothing is saved without your yes.** An assistant may suggest a fact, and both ask for
-  your approval before they save, change or forget one. The exception is Codex, if you turn
-  approvals off or choose "Always allow": then only its instructions tell it to ask.
+- **Nothing is saved without your yes.** An assistant may suggest a fact, but Recall's tools
+  only save, change or forget one after you approve it. In Codex, Recall asks the question
+  itself, so neither Codex's automatic reviewer nor "Always allow" can answer for you. Where
+  Codex cannot show the question, nothing is saved: with approvals off, and in `codex exec`. In
+  Claude Code, a permission rule asks, and it holds as long as you leave it under `ask`.
 - **A fact is for one project** unless you say that it is for all of them.
 - **New sessions start with your facts**, up to about 1,500 tokens of them. If they do
   not all fit, the list leaves out the evidence first. Search finds everything.

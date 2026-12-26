@@ -41,7 +41,8 @@ full path of the folder you are working in:
 
 If the user only wants something gone, call `forget_fact` instead.
 
-The assistant may ask the user to approve the call. If they refuse, do not try again.
+The user is asked to approve the call. If they refuse, or could not be asked, do not try again,
+and do not keep the fact somewhere else instead. Say that it was not saved.
 
 ## 4. Tell the user
 

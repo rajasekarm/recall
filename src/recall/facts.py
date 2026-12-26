@@ -8,7 +8,7 @@ import re
 from datetime import datetime
 
 from recall import git
-from recall.store import Fact, RecallError, Store
+from recall.store import Fact, RecallError, Store, fact_evidence, fact_text
 
 # Every session pays for this list in tokens, so it has a limit. Codex also cuts what a hook
 # prints at about 2,500 tokens, and Claude Code at 10,000 characters.
@@ -63,6 +63,38 @@ def save(
     if old.text != fact.text:
         answer.append(f"It used to say: {old.text}")
     return "\n".join(answer)
+
+
+def question(
+    store: Store,
+    folder: str,
+    text: str,
+    evidence: str,
+    everywhere: bool | None = None,
+    fact_id: int | None = None,
+) -> str:
+    """What the user is asked before `save` runs with the same values.
+
+    A save that cannot work is refused here, so that nobody is asked for nothing.
+    """
+    here = git.locate(folder).project
+    text, evidence = fact_text(text), fact_evidence(evidence)
+    if fact_id is None:
+        place = EVERYWHERE if everywhere else HERE
+        return f"Remember this for later sessions?\n\n{place} {text}\nEvidence: {evidence}"
+    old = _visible(store, fact_id, here)
+    project = old.project if everywhere is None else None if everywhere else here
+    place = HERE if project else EVERYWHERE
+    return (
+        f"Change what is remembered for later sessions?\n\n{place} {text}\nEvidence: {evidence}"
+        f"\n\nIt now says, {_scope(old)}: {old.text}"
+    )
+
+
+def forget_question(store: Store, folder: str, fact_id: int) -> str:
+    """What the user is asked before `forget` runs."""
+    fact = _visible(store, fact_id, git.locate(folder).project)
+    return f"Forget this in later sessions?\n\nFact {fact.id}, {_scope(fact)}: {fact.text}"
 
 
 def search(store: Store, folder: str, words: str = "") -> str:
@@ -135,8 +167,8 @@ def _scope(fact: Fact) -> str:
 
 
 def _visible(store: Store, fact_id: int, project: str) -> Fact:
-    """A fact of another project may not be read or changed from here."""
-    fact = store.get_fact(fact_id)
+    """A fact of another project, or a forgotten one, may not be changed from here."""
+    fact = store.current_fact(fact_id)
     if fact.project not in (None, project):
         raise RecallError(f"Fact {fact_id} belongs to another project.")
     return fact
