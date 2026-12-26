@@ -58,17 +58,19 @@ A fact is something that stays true between tasks, such as "use uv, not pip" or 
 every commit". Say "remember that ..." in either assistant, or run `/recall-save` in Claude
 Code or `$recall-save` in Codex.
 
-- **Nothing is saved without your yes.** An assistant may suggest a fact, but Recall's tools
-  only save, change or forget one after you approve it. In Codex, Recall asks the question
-  itself, so neither Codex's automatic reviewer nor "Always allow" can answer for you. Where
-  Codex cannot show the question, nothing is saved: with approvals off, and in `codex exec`. In
-  Claude Code, a permission rule asks, and it holds as long as you leave it under `ask`.
+- **Saving is seamless.** When you ask an assistant to remember something, it saves it without a
+  prompt and says in one line what it saved. If it is the assistant's own idea, it should ask
+  you in the conversation first. That is an instruction it follows, not a lock.
+- **Changing or forgetting a fact takes your yes.** Claude Code asks because of a permission
+  rule. In Codex, Recall asks the question itself, so neither Codex's automatic reviewer nor
+  "Always allow" can answer for you. Where Codex cannot show the question, nothing is changed:
+  with approvals off, and in `codex exec`.
 - **A fact is for one project** unless you say that it is for all of them.
 - **New sessions start with your facts**, up to about 1,500 tokens of them. If they do
   not all fit, the list leaves out the evidence first. Search finds everything.
 - **Every fact has evidence and a date**: what you said, a file, or a command's result, and the
-  day it was saved. You see the evidence before you approve. Facts saved by an older Recall show
-  "none recorded" until you ask an assistant to add it.
+  day it was saved. Facts saved by an older Recall show "none recorded" until you ask an
+  assistant to add it.
 - **A corrected fact keeps its old text and evidence**, with the dates it was in use.
   `recall fact 3` shows them.
 

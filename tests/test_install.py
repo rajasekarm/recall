@@ -42,8 +42,9 @@ def test_both_assistants_are_connected(home):
             "mcp__recall__resume_task",
             "mcp__recall__search_history",
             "mcp__recall__search_facts",
+            "mcp__recall__save_fact",
         ],
-        "ask": ["mcp__recall__save_fact", "mcp__recall__forget_fact"],
+        "ask": ["mcp__recall__change_fact", "mcp__recall__forget_fact"],
     }
     hooks = read(home / ".codex/hooks.json")
     assert set(hooks["hooks"]) == {"SessionStart", "UserPromptSubmit", "Stop"}
@@ -124,13 +125,34 @@ def test_a_permission_you_moved_stays_moved(home):
     install.install()
     path = home / ".claude/settings.json"
     settings = read(path)
-    settings["permissions"]["ask"].remove("mcp__recall__save_fact")
-    settings["permissions"]["allow"].append("mcp__recall__save_fact")
+    settings["permissions"]["ask"].remove("mcp__recall__change_fact")
+    settings["permissions"]["allow"].append("mcp__recall__change_fact")
     path.write_text(json.dumps(settings))
     install.install()
     assert read(path) == settings
     install.uninstall()
     assert not path.exists()
+
+
+def test_update_stops_asking_before_a_new_fact_once(home):
+    install.install()
+    path = home / ".claude/settings.json"
+    current = read(path)
+    older = read(path)
+    older["permissions"]["allow"].remove("mcp__recall__save_fact")
+    older["permissions"]["ask"] = ["mcp__recall__save_fact", "mcp__recall__forget_fact"]
+    path.write_text(json.dumps(older))
+    install.install()
+    for kind in ("allow", "ask"):
+        assert set(read(path)["permissions"][kind]) == set(current["permissions"][kind])
+
+    # From here on, asking before a new fact is what you chose.
+    chosen = read(path)
+    chosen["permissions"]["allow"].remove("mcp__recall__save_fact")
+    chosen["permissions"]["ask"].append("mcp__recall__save_fact")
+    path.write_text(json.dumps(chosen))
+    install.install()
+    assert read(path) == chosen
 
 
 def test_moved_command_is_connected_again(home, monkeypatch):

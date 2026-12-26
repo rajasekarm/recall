@@ -237,7 +237,7 @@ def run_install(options: argparse.Namespace) -> int:
         print("about new hooks.")
     if shutil.which("recall") is None:
         print("To use recall in the terminal, run `uv tool update-shell` and open a new one.")
-    print("Claude Code now saves tasks without asking, but asks before it changes a fact.")
+    print("Claude Code now saves tasks and facts without asking, but asks before changing a fact.")
     print("To undo all of this: recall uninstall")
     return 1 if report.problems else 0
 

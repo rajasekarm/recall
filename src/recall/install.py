@@ -21,16 +21,17 @@ from recall.store import RecallError, default_path, now
 
 SERVER = "recall"
 SKILLS = ("recall-resume", "recall-handoff", "recall-save")
-# In Claude Code, "ask" wins over every "allow", and it also asks in auto mode. A fact guides
-# all later sessions, so changing one always takes your yes.
+# In Claude Code, "ask" wins over every "allow", and it also asks in auto mode. Saving a new fact
+# runs without asking, but changing or forgetting one always takes your yes.
 TOOL_PERMISSIONS = {
     "allow": (
         "mcp__recall__save_task",
         "mcp__recall__resume_task",
         "mcp__recall__search_history",
         "mcp__recall__search_facts",
+        "mcp__recall__save_fact",
     ),
-    "ask": ("mcp__recall__save_fact", "mcp__recall__forget_fact"),
+    "ask": ("mcp__recall__change_fact", "mcp__recall__forget_fact"),
 }
 HOOK_TIMEOUT_SECONDS = 10
 
@@ -286,10 +287,25 @@ def _add_ours(settings: dict, assistant: Assistant, recall: Path) -> None:
     if assistant.id == "claude-code":
         permissions = settings.setdefault("permissions", {})
         # A tool that you moved to another list stays where you put it.
+        _stop_asking_to_save(permissions)
         placed = [rule for kind in ("allow", "ask", "deny") for rule in permissions.get(kind, [])]
         for kind, tools in TOOL_PERMISSIONS.items():
             if new := [tool for tool in tools if tool not in placed]:
                 permissions.setdefault(kind, []).extend(new)
+
+
+def _stop_asking_to_save(permissions: dict) -> None:
+    """Undo a rule of older versions, which asked before every new fact.
+
+    Those versions had no change_fact. Once that has a rule, a save_fact under "ask" is your own
+    choice, and stays.
+    """
+    if any(
+        "mcp__recall__change_fact" in permissions.get(kind, []) for kind in ("allow", "ask", "deny")
+    ):
+        return
+    if "mcp__recall__save_fact" in permissions.get("ask", []):
+        permissions["ask"].remove("mcp__recall__save_fact")
 
 
 def _remove_ours(settings: dict) -> None:
