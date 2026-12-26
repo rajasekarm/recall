@@ -15,9 +15,14 @@ jobs:
       matrix:
         # Recall is meant for a Mac, so macOS is tested as well as Linux.
         os: [ubuntu-latest, macos-latest]
-        python: ["3.11", "3.14"]
+        # 3.13 is the version that install.sh uses. The others are the oldest and the newest.
+        python: ["3.11", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      # Use uv's own Python, as install.sh does. The Python 3.11 that GitHub puts on its Macs
+      # cannot load SQLite extensions, which search by meaning needs.
+      UV_MANAGED_PYTHON: 1
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
