@@ -104,6 +104,18 @@ MIGRATIONS = [
     """,
     # When each assistant last started a session with the facts, so `recall doctor` can tell.
     "CREATE TABLE fact_loads (assistant TEXT PRIMARY KEY, loaded_at TEXT NOT NULL)",
+    # What search needs to find tasks. Both are made from the tasks and can be rebuilt at any
+    # time. `task_words` is SQLite's own word index (FTS5), where "porter" lets "fixed" find
+    # "fixes". `task_index` says which version of a task was indexed, and holds its vector.
+    """
+    CREATE VIRTUAL TABLE task_words USING fts5(text, tokenize = 'porter unicode61');
+    CREATE TABLE task_index (
+        task_id INTEGER PRIMARY KEY,
+        version INTEGER NOT NULL,
+        model   TEXT,
+        vector  BLOB
+    )
+    """,
 ]
 
 
@@ -342,6 +354,78 @@ class Store:
             if self.db.execute("DELETE FROM tasks WHERE id = ?", (task_id,)).rowcount == 0:
                 raise TaskNotFound(f"There is no task {task_id}.")
             self.db.execute("DELETE FROM checks WHERE task_id = ?", (task_id,))
+            self._remove_from_index(task_id)
+
+    def tasks_to_index(self, project: str | None, model: str | None) -> list[Task]:
+        """Tasks that changed since they were indexed, or have no vector of `model` yet."""
+        rows = self.db.execute(
+            """
+            SELECT tasks.* FROM tasks LEFT JOIN task_index ON task_id = tasks.id
+            WHERE (:project IS NULL OR project = :project)
+              AND (task_id IS NULL OR task_index.version != tasks.version
+                   OR (:model IS NOT NULL AND model IS NOT :model))
+            ORDER BY updated_at DESC, tasks.id DESC
+            """,
+            {"project": project, "model": model},
+        )
+        return [_to_task(row) for row in rows]
+
+    def index_task(
+        self, task: Task, words: str, model: str | None = None, vector: bytes | None = None
+    ) -> None:
+        """Make a task searchable, unless it was changed or deleted in the meantime."""
+        with self._transaction():
+            current = self.db.execute(
+                "SELECT 1 FROM tasks WHERE id = ? AND version = ?", (task.id, task.version)
+            )
+            if current.fetchone() is None:
+                return
+            self._remove_from_index(task.id)
+            self.db.execute("INSERT INTO task_words (rowid, text) VALUES (?, ?)", (task.id, words))
+            self.db.execute(
+                "INSERT INTO task_index VALUES (?, ?, ?, ?)", (task.id, task.version, model, vector)
+            )
+
+    def match_tasks(self, project: str | None, words: list[str], every_word: bool) -> list[int]:
+        """Ids of the tasks that contain the words, the best match first."""
+        if not words:
+            return []
+        # In quotes, a word is only text, and SQLITE_BUSY means "sqlite" followed by "busy".
+        quoted = ['"' + word.replace('"', '""') + '"' for word in words]
+        rows = self.db.execute(
+            """
+            SELECT tasks.id FROM task_words JOIN tasks ON tasks.id = task_words.rowid
+            WHERE task_words MATCH :query AND (:project IS NULL OR project = :project)
+            ORDER BY bm25(task_words), tasks.id DESC
+            """,
+            {"query": (" AND " if every_word else " OR ").join(quoted), "project": project},
+        )
+        return [row["id"] for row in rows]
+
+    def load_vector_functions(self) -> None:
+        """Add sqlite-vec, which lets SQL compare vectors, to this connection."""
+        import sqlite_vec
+
+        self.db.enable_load_extension(True)
+        try:
+            sqlite_vec.load(self.db)
+        finally:
+            self.db.enable_load_extension(False)
+
+    def task_distances(self, project: str | None, model: str, vector: bytes) -> dict[int, float]:
+        """How far each task is from `vector`. Call `load_vector_functions` first.
+
+        This compares every task, which takes about 10 milliseconds for 10,000 of them.
+        """
+        rows = self.db.execute(
+            """
+            SELECT tasks.id, vec_distance_cosine(vector, :vector) AS distance
+            FROM task_index JOIN tasks ON tasks.id = task_id
+            WHERE model = :model AND (:project IS NULL OR project = :project)
+            """,
+            {"vector": vector, "model": model, "project": project},
+        )
+        return {row["id"]: row["distance"] for row in rows}
 
     def add_check(
         self, task_id: int, version: int, author: str, checker: str, verdict: str, note: str | None
@@ -514,6 +598,12 @@ class Store:
         if fact.forgotten_at:
             raise RecallError(f"Fact {fact_id} was forgotten. Save it as a new fact instead.")
         return fact
+
+    def _remove_from_index(self, task_id: int) -> None:
+        self.db.execute("DELETE FROM task_index WHERE task_id = ?", (task_id,))
+        if self.db.execute("DELETE FROM task_words WHERE rowid = ?", (task_id,)).rowcount:
+            # FTS5 only marks words as deleted. This rewrites its index without them.
+            self.db.execute("INSERT INTO task_words (task_words) VALUES ('optimize')")
 
     def _delete_old_log(self) -> None:
         """Runs whenever Recall is used, so nothing has to be scheduled."""

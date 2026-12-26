@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
-from recall import __version__, doctor, facts, git, handoff, hook, install
+from recall import __version__, doctor, facts, git, handoff, history, hook, install
 from recall.handoff import ASSISTANTS
 from recall.store import RecallError, Store, default_path
 
@@ -25,6 +25,11 @@ def build_parser() -> argparse.ArgumentParser:
     tasks.add_argument("--all", action="store_true", help="include every project")
     tasks.add_argument("--done", action="store_true", help="include finished tasks")
     tasks.set_defaults(run=run_tasks)
+
+    search = commands.add_parser("search", help="find earlier tasks by words or by meaning")
+    search.add_argument("words", nargs="+", metavar="word")
+    search.add_argument("--all", action="store_true", help="search every project")
+    search.set_defaults(run=run_search)
 
     show = commands.add_parser("show", help="show everything saved about one task")
     show.add_argument("task_id", type=int)
@@ -91,6 +96,17 @@ def run_tasks(options: argparse.Namespace) -> int:
             folder = task.project
             print(folder)
         print(handoff.summary(task))
+    return 0
+
+
+def run_search(options: argparse.Namespace) -> int:
+    with Store() as store:
+        project = None if options.all else git.locate(Path.cwd()).project
+        found = history.find(store, project, " ".join(options.words))
+    if not found:
+        print("No earlier tasks like this." + ("" if options.all else " Try: --all"))
+    for task in found:
+        print(handoff.summary(task) + (f" in {task.project}" if options.all else ""))
     return 0
 
 
