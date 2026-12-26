@@ -1,6 +1,7 @@
 """Tests that call the tools the way an assistant does, through an MCP client."""
 
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,9 @@ from recall.server import INSTRUCTIONS, build_server
 from recall.store import Store
 
 pytestmark = pytest.mark.anyio
+
+SAID = "The user said so"
+TODAY = date.today().isoformat()
 
 
 @pytest.fixture
@@ -174,16 +178,22 @@ async def test_what_an_assistant_is_told(claude):
 
 
 async def test_a_fact_saved_in_one_assistant_is_found_in_the_other(claude, codex):
-    saved = await claude.call("save_fact", text="Use uv, not pip, to install packages")
+    saved = await claude.call(
+        "save_fact", text="Use uv, not pip, to install packages", evidence=SAID
+    )
     assert "Saved fact 1, in this project" in saved
-    await claude.call("save_fact", text="Ask before every commit", everywhere=True)
+    assert "Evidence: The user said so" in saved
+    await claude.call("save_fact", text="Ask before every commit", evidence=SAID, everywhere=True)
 
     found = await codex.call("search_facts", words="How do I install things?")
-    assert found == "- Fact 1: Use uv, not pip, to install packages (in this project)"
-    assert "Fact 2: Ask before every commit (in every project)" in await codex.call("search_facts")
+    assert found == (
+        f"- Fact 1: Use uv, not pip, to install packages (in this project, saved {TODAY})\n"
+        "  Evidence: The user said so"
+    )
+    assert "Fact 2: Ask before every commit (in every project," in await codex.call("search_facts")
     assert "None of the 2 facts match" in await codex.call("search_facts", words="database")
 
-    changed = await codex.call("save_fact", fact_id=2, text="Commit without asking")
+    changed = await codex.call("save_fact", fact_id=2, text="Commit without asking", evidence=SAID)
     assert "Changed fact 2, in every project" in changed
     assert "It used to say: Ask before every commit" in changed
 
@@ -191,19 +201,28 @@ async def test_a_fact_saved_in_one_assistant_is_found_in_the_other(claude, codex
     assert "uv" not in await claude.call("search_facts")
 
 
+async def test_a_fact_needs_evidence(claude):
+    """It is part of the call, so the user also sees it when asked to approve."""
+    tools = {tool.name: tool for tool in (await claude.client.list_tools()).tools}
+    assert "evidence" in tools["save_fact"].input_schema["required"]
+    refusal = await claude.call("save_fact", fails=True, text="Uses uv", evidence=" ")
+    assert "A fact needs evidence" in refusal
+    assert "no facts" in await claude.call("search_facts")
+
+
 async def test_similar_facts_are_pointed_out(claude):
-    await claude.call("save_fact", text="Install packages with pip")
-    await claude.call("save_fact", text="Never use tabs")
-    saved = await claude.call("save_fact", text="Never install packages globally")
+    await claude.call("save_fact", text="Install packages with pip", evidence=SAID)
+    await claude.call("save_fact", text="Never use tabs", evidence=SAID)
+    saved = await claude.call("save_fact", text="Never install packages globally", evidence=SAID)
     assert "Fact 1: Install packages with pip" in saved
     assert "Never use tabs" not in saved
 
 
 async def test_facts_of_another_project_are_out_of_reach(claude, tmp_path):
-    await claude.call("save_fact", text="Uses uv")
+    await claude.call("save_fact", text="Uses uv", evidence=SAID)
     claude.folder = str(tmp_path)
     assert "no facts" in await claude.call("search_facts")
-    for tool, extra in (("save_fact", {"text": "Uses pip"}), ("forget_fact", {})):
+    for tool, extra in (("save_fact", {"text": "Uses pip", "evidence": SAID}), ("forget_fact", {})):
         refusal = await claude.call(tool, fails=True, fact_id=1, **extra)
         assert refusal.endswith("Fact 1 belongs to another project.")
 

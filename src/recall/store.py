@@ -23,6 +23,7 @@ BUSY_TIMEOUT_MS = 5000
 LOG_DAYS = 14
 MAX_LOG_TEXT = 20_000
 MAX_FACT_TEXT = 500
+MAX_EVIDENCE = 300
 
 # Each entry moves the database forward by one version. To change the tables, add a new
 # entry at the end. Never edit an old one, because existing files have already run it.
@@ -116,6 +117,11 @@ MIGRATIONS = [
         vector  BLOB
     )
     """,
+    # Why a fact is believed. Empty for what was saved before Recall asked for it.
+    """
+    ALTER TABLE facts ADD COLUMN evidence TEXT NOT NULL DEFAULT '';
+    ALTER TABLE old_facts ADD COLUMN evidence TEXT NOT NULL DEFAULT ''
+    """,
 ]
 
 
@@ -180,7 +186,11 @@ class LogEntry:
 
 @dataclass(frozen=True)
 class Fact:
-    """Something that stays true between tasks. `project` is None if it is true everywhere."""
+    """Something that stays true between tasks. `project` is None if it is true everywhere.
+
+    `updated_at` is when the present text and evidence were saved. `evidence` is empty if the
+    fact is older than that field.
+    """
 
     id: int
     project: str | None
@@ -190,6 +200,7 @@ class Fact:
     created_at: str
     updated_at: str
     forgotten_at: str | None
+    evidence: str
 
 
 @dataclass(frozen=True)
@@ -202,6 +213,7 @@ class OldFact:
     text: str
     assistant: str
     saved_at: str
+    evidence: str
 
 
 # The fields an assistant writes. Recall fills in all the others itself.
@@ -500,43 +512,39 @@ class Store:
         found = self.db.execute("SELECT 1 FROM paused_projects WHERE project = ?", (project,))
         return found.fetchone() is not None
 
-    def add_fact(self, project: str | None, assistant: str, text: str) -> Fact:
-        """Save a new fact, or return the one that already says exactly this."""
-        text = _fact_text(text)
+    def add_fact(self, project: str | None, assistant: str, text: str, evidence: str) -> Fact:
+        """Save a new fact. If one already says exactly this, only its evidence is replaced."""
+        text, evidence = _fact_text(text), _evidence(evidence)
         with self._transaction():
             same = self.db.execute(
-                "SELECT id FROM facts WHERE project IS ? AND text = ? AND forgotten_at IS NULL",
+                "SELECT id, evidence FROM facts "
+                "WHERE project IS ? AND text = ? AND forgotten_at IS NULL",
                 (project, text),
             ).fetchone()
             if same:
+                if same["evidence"] != evidence:
+                    self._replace_fact(same["id"], project, assistant, text, evidence)
                 return self.get_fact(same["id"])
             saved = now()
             cursor = self.db.execute(
-                "INSERT INTO facts (project, text, assistant, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (project, text, assistant, saved, saved),
+                "INSERT INTO facts (project, text, evidence, assistant, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (project, text, evidence, assistant, saved, saved),
             )
             return self.get_fact(cursor.lastrowid)
 
-    def replace_fact(self, fact_id: int, project: str | None, assistant: str, text: str) -> Fact:
-        """Change what a fact says, and keep what it said before.
+    def replace_fact(
+        self, fact_id: int, project: str | None, assistant: str, text: str, evidence: str
+    ) -> Fact:
+        """Change what a fact says and why, and keep what it said before.
 
         Unlike a task, this asks for no version. If both assistants change a fact at the same
         moment, the last one wins and the other text is still in `old_facts`.
         """
-        text = _fact_text(text)
+        text, evidence = _fact_text(text), _evidence(evidence)
         with self._transaction():
             self._current_fact(fact_id)
-            self.db.execute(
-                "INSERT INTO old_facts "
-                "SELECT id, version, project, text, assistant, updated_at FROM facts WHERE id = ?",
-                (fact_id,),
-            )
-            self.db.execute(
-                "UPDATE facts SET project = ?, text = ?, assistant = ?, updated_at = ?, "
-                "version = version + 1 WHERE id = ?",
-                (project, text, assistant, now(), fact_id),
-            )
+            self._replace_fact(fact_id, project, assistant, text, evidence)
             return self.get_fact(fact_id)
 
     def forget_fact(self, fact_id: int) -> Fact:
@@ -593,6 +601,23 @@ class Store:
         ).fetchone()
         return found["loaded_at"] if found else None
 
+    def _replace_fact(
+        self, fact_id: int, project: str | None, assistant: str, text: str, evidence: str
+    ) -> None:
+        self.db.execute(
+            """
+            INSERT INTO old_facts (fact_id, version, project, text, evidence, assistant, saved_at)
+            SELECT id, version, project, text, evidence, assistant, updated_at
+            FROM facts WHERE id = ?
+            """,
+            (fact_id,),
+        )
+        self.db.execute(
+            "UPDATE facts SET project = ?, text = ?, evidence = ?, assistant = ?, updated_at = ?, "
+            "version = version + 1 WHERE id = ?",
+            (project, text, evidence, assistant, now(), fact_id),
+        )
+
     def _current_fact(self, fact_id: int) -> Fact:
         fact = self.get_fact(fact_id)
         if fact.forgotten_at:
@@ -648,6 +673,20 @@ def _fact_text(text: str) -> str:
         raise RecallError(
             f"This fact has {len(text)} characters and the limit is {MAX_FACT_TEXT}. "
             "Shorten it, or split it into separate facts."
+        )
+    return text
+
+
+def _evidence(text: str) -> str:
+    """One short line with no secrets, like the fact itself."""
+    text = mask(" ".join(text.split()))
+    if not text:
+        raise RecallError(
+            "A fact needs evidence: what the user said, a file, or a command and its result."
+        )
+    if len(text) > MAX_EVIDENCE:
+        raise RecallError(
+            f"The evidence has {len(text)} characters and the limit is {MAX_EVIDENCE}. Shorten it."
         )
     return text
 

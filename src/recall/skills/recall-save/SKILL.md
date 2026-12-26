@@ -25,13 +25,17 @@ ask which ones to keep.
 - Clear to someone who has not seen this conversation. Write "Use uv, not pip, to install
   packages", not "Use the other one".
 - Add the reason if the user gave one, because it helps to judge new cases.
+- Say how it is known in `evidence`, so that someone can check it later: the user's own words
+  (`The user said: "we moved to uv"`), a file and line, or a command and its result. Give only
+  what really happened. If the user simply asked for it, say that. Recall adds the date.
 
 ## 3. Save it
 
 Call Recall's `search_facts` first, with the subject in `words`. Then call `save_fact` with the
 full path of the folder you are working in:
 
-- If a saved fact covers the same subject, send its `fact_id`, so the new text replaces it.
+- If a saved fact covers the same subject, send its `fact_id`, so the new text
+  and evidence replace it.
 - Set `everywhere` only if the user means all their projects. A preference about how you work
   often is, and anything about this code is not. If you cannot tell, leave it out.
 
@@ -41,4 +45,5 @@ The assistant may ask the user to approve the call. If they refuse, do not try a
 
 ## 4. Tell the user
 
-Repeat the saved fact in one line, and say if it is for this project or for all of them.
+Repeat the saved fact and its evidence in one or two lines, and say if it is for this
+project or for all of them.

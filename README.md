@@ -62,9 +62,13 @@ Code or `$recall-save` in Codex.
   your approval before they save, change or forget one. The exception is Codex, if you turn
   approvals off or choose "Always allow": then only its instructions tell it to ask.
 - **A fact is for one project** unless you say that it is for all of them.
-- **New sessions start with your facts**, up to about 1,500 tokens of them. The rest are found
-  by search.
-- **A corrected fact keeps its old text**, which `recall fact 3` shows.
+- **New sessions start with your facts**, up to about 1,500 tokens of them. If they do
+  not all fit, the list leaves out the evidence first. Search finds everything.
+- **Every fact has evidence and a date**: what you said, a file, or a command's result, and the
+  day it was saved. You see the evidence before you approve. Facts saved by an older Recall show
+  "none recorded" until you ask an assistant to add it.
+- **A corrected fact keeps its old text and evidence**, with the dates it was in use.
+  `recall fact 3` shows them.
 
 ## Searching earlier tasks
 
@@ -91,7 +95,7 @@ something. You can also ask, such as "how did we fix the database lock?", or run
 | `recall search <words>` | Finds the five closest tasks in this project. Add `--all` for every project |
 | `recall delete 3` | Deletes task 3 for good |
 | `recall facts` | Lists what both assistants know in this project. Add `--all` for every project and forgotten facts |
-| `recall fact 3` | Shows fact 3 and what it said before. Add `--delete` to delete it for good |
+| `recall fact 3` | Shows fact 3, its evidence, and what it said before. Add `--delete` to delete it for good |
 | `recall checks` | Shows how often a resumed record was correct, incomplete or wrong |
 | `recall log` | Shows the latest logged prompts and replies of this project |
 | `recall log --delete` | Deletes the whole log of this project |

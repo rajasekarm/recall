@@ -143,7 +143,8 @@ def run_facts(options: argparse.Namespace) -> int:
         if place != heading:
             heading = place
             print(heading)
-        print(facts.line(fact) + (" (forgotten)" if fact.forgotten_at else ""))
+        notes = [f"forgotten {facts.day(fact.forgotten_at)}"] if fact.forgotten_at else []
+        print(facts.line(fact, *notes))
     return 0
 
 
@@ -158,11 +159,16 @@ def run_fact(options: argparse.Namespace) -> int:
     print(facts.line(fact))
     print(f"  For: {fact.project or 'every project'}")
     print(f"  Saved by {handoff.assistant_name(fact.assistant)} {handoff.age(fact.updated_at)}")
+    if old:
+        print(f"  First saved {facts.day(fact.created_at)}")
     if fact.forgotten_at:
-        print(f"  Forgotten {handoff.age(fact.forgotten_at)}")
+        print(f"  Forgotten {facts.day(fact.forgotten_at)}")
+    until = fact.updated_at
     for each in old:
         who = handoff.assistant_name(each.assistant)
-        print(f"  Before, by {who} {handoff.age(each.saved_at)}: {each.text}")
+        print(f"  {facts.day(each.saved_at)} to {facts.day(until)}, by {who}: {each.text}")
+        print(f"    Evidence: {each.evidence or 'none recorded'}")
+        until = each.saved_at
     return 0
 
 
