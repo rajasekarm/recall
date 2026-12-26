@@ -1,15 +1,16 @@
 """The `recall` terminal command."""
 
 import argparse
+import shutil
 import sqlite3
 import sys
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
-from recall import __version__, git, handoff, hook
+from recall import __version__, git, handoff, hook, install
 from recall.handoff import ASSISTANTS
-from recall.store import RecallError, Store
+from recall.store import RecallError, Store, default_path
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -45,6 +46,14 @@ def build_parser() -> argparse.ArgumentParser:
     pause.set_defaults(run=run_pause, paused=True)
     unpause = commands.add_parser("unpause", help="log this project again")
     unpause.set_defaults(run=run_pause, paused=False)
+
+    connect = commands.add_parser("install", help="connect Recall to Claude Code and Codex")
+    connect.set_defaults(run=run_install)
+
+    remove = commands.add_parser("uninstall", help="undo the install, but keep your tasks")
+    remove.add_argument("--delete-data", action="store_true", help="delete all tasks and logs too")
+    remove.add_argument("--yes", action="store_true", help="do not ask first")
+    remove.set_defaults(run=run_uninstall)
 
     event = commands.add_parser("hook", help="log one event (run by the assistant, not by you)")
     event.add_argument("--assistant", required=True, choices=ASSISTANTS)
@@ -138,6 +147,44 @@ def run_pause(options: argparse.Namespace) -> int:
         print("To delete what is already logged: recall log --delete")
     else:
         print(f"The work log is on for {project}.")
+    return 0
+
+
+def run_install(options: argparse.Namespace) -> int:
+    report = install.install()
+    print("\n".join(report.lines))
+    if report.problems:
+        print("\nSome steps were not done. See the lines above.")
+    print("\nRestart any open Claude Code or Codex session.")
+    if install.find_command("codex"):
+        print("In Codex, type /hooks and trust Recall's hooks. Until then, Codex logs nothing.")
+    if shutil.which("recall") is None:
+        print("To use recall in the terminal, run `uv tool update-shell` and open a new one.")
+    print("Claude Code may now use Recall's two tools without asking you each time.")
+    print("To undo all of this: recall uninstall")
+    return 1 if report.problems else 0
+
+
+def run_uninstall(options: argparse.Namespace) -> int:
+    if options.delete_data and not options.yes:
+        with Store() as store:
+            count = len(store.list_tasks(include_done=True))
+        question = f"Delete {count} tasks and the whole log for good? [y/N] "
+        if input(question).strip().lower() not in ("y", "yes"):
+            print("Nothing was changed.")
+            return 1
+    report = install.uninstall()
+    print("\n".join(report.lines))
+    if options.delete_data:
+        install.delete_data()
+        print("Deleted all tasks and logs.")
+    else:
+        print(f"Your tasks are still in {default_path().parent}.")
+    if report.problems:
+        print("Some steps were not done, so the recall command was kept.")
+        return 1
+    if not install.remove_program():
+        print("The recall command itself was not installed by uv, so it was left in place.")
     return 0
 
 
