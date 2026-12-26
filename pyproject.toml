@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "Hand a coding task over between Claude Code and Codex"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "mcp>=2.4,<3",
+]
 
 [project.scripts]
 recall = "recall.cli:main"
