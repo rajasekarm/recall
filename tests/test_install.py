@@ -35,10 +35,10 @@ def test_both_assistants_are_connected(home):
     assert [server["command"], *server["args"]] == [recall, "mcp", "--assistant", "codex"]
 
     settings = read(home / ".claude/settings.json")
-    assert set(settings["hooks"]) == {"UserPromptSubmit", "Stop", "StopFailure"}
+    assert set(settings["hooks"]) == {"SessionStart", "UserPromptSubmit", "Stop", "StopFailure"}
     assert settings["permissions"]["allow"] == list(install.TOOL_PERMISSIONS)
     hooks = read(home / ".codex/hooks.json")
-    assert set(hooks["hooks"]) == {"UserPromptSubmit", "Stop"}
+    assert set(hooks["hooks"]) == {"SessionStart", "UserPromptSubmit", "Stop"}
     # The space in the path must not split the command in two.
     [group] = hooks["hooks"]["Stop"]
     assert group["hooks"][0]["command"] == f"'{recall}' hook --assistant codex"
@@ -99,6 +99,17 @@ def test_hook_from_an_old_place_is_replaced(home):
     install.install()
     [group] = read(path)["hooks"]["Stop"]
     assert "/old/" not in group["hooks"][0]["command"]
+
+
+def test_update_adds_the_new_hook_and_leaves_the_trusted_ones(home):
+    """Codex asks again about a changed hook, so the hooks from before must stay the same."""
+    install.install()
+    path = home / ".codex/hooks.json"
+    current = read(path)
+    before = {"hooks": {k: v for k, v in current["hooks"].items() if k != "SessionStart"}}
+    path.write_text(json.dumps(before))
+    install.install()
+    assert read(path) == current
 
 
 def test_moved_command_is_connected_again(home, monkeypatch):

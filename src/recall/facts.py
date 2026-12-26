@@ -74,8 +74,11 @@ def forget(store: Store, folder: str, fact_id: int) -> str:
 
 
 def session_list(store: Store, folder: str) -> str:
-    """The facts to start a session with, or an empty text if there are none."""
+    """The facts to start a session with."""
     facts = store.list_facts(git.locate(folder).project)
+    if not facts:
+        # Say so, or the assistant would call search_facts to be sure.
+        return "Recall has no facts for this project yet."
     lines: list[str] = []
     space = MAX_LIST_CHARACTERS
     heading = None
@@ -90,7 +93,7 @@ def session_list(store: Store, folder: str) -> str:
             heading = wanted
             lines.append(f"\n{heading}")
         lines.append(entry)
-    return "\n".join([LIST_HEADING, *lines]) if lines else ""
+    return "\n".join([LIST_HEADING, *lines])
 
 
 def line(fact: Fact) -> str:

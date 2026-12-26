@@ -71,7 +71,7 @@ def assistants() -> list[Assistant]:
             server_file=(claude_folder if claude else home) / ".claude.json",
             hooks_file=claude_folder / "settings.json",
             skills_folder=claude_folder / "skills",
-            events=("UserPromptSubmit", "Stop", "StopFailure"),
+            events=("SessionStart", "UserPromptSubmit", "Stop", "StopFailure"),
         ),
         Assistant(
             id="codex",
@@ -80,7 +80,7 @@ def assistants() -> list[Assistant]:
             server_file=codex_folder / "config.toml",
             hooks_file=codex_folder / "hooks.json",
             skills_folder=home / ".agents" / "skills",
-            events=("UserPromptSubmit", "Stop"),
+            events=("SessionStart", "UserPromptSubmit", "Stop"),
         ),
     ]
 

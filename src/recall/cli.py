@@ -58,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     remove.add_argument("--yes", action="store_true", help="do not ask first")
     remove.set_defaults(run=run_uninstall)
 
-    event = commands.add_parser("hook", help="log one event (run by the assistant, not by you)")
+    event = commands.add_parser("hook", help="handle one event (run by the assistant, not by you)")
     event.add_argument("--assistant", required=True, choices=ASSISTANTS)
     event.set_defaults(run=run_hook)
 
@@ -200,7 +200,8 @@ def run_uninstall(options: argparse.Namespace) -> int:
 
 
 def run_hook(options: argparse.Namespace) -> int:
-    hook.handle(options.assistant, sys.stdin.read())
+    if answer := hook.handle(options.assistant, sys.stdin.read()):
+        print(answer)
     return 0
 
 

@@ -102,6 +102,8 @@ MIGRATIONS = [
         PRIMARY KEY (fact_id, version)
     )
     """,
+    # When each assistant last started a session with the facts, so `recall doctor` can tell.
+    "CREATE TABLE fact_loads (assistant TEXT PRIMARY KEY, loaded_at TEXT NOT NULL)",
 ]
 
 
@@ -496,6 +498,16 @@ class Store:
             "SELECT * FROM old_facts WHERE fact_id = ? ORDER BY version DESC", (fact_id,)
         )
         return [OldFact(**dict(row)) for row in rows]
+
+    def note_facts_loaded(self, assistant: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO fact_loads VALUES (?, ?)", (assistant, now()))
+
+    def facts_loaded(self, assistant: str) -> str | None:
+        """When an assistant last started a session with the facts, in any project."""
+        found = self.db.execute(
+            "SELECT loaded_at FROM fact_loads WHERE assistant = ?", (assistant,)
+        ).fetchone()
+        return found["loaded_at"] if found else None
 
     def _current_fact(self, fact_id: int) -> Fact:
         fact = self.get_fact(fact_id)
