@@ -3,11 +3,16 @@
 from datetime import UTC, datetime
 
 from recall import git
-from recall.store import Location, LogEntry, StaleTask, Store, Task
+from recall.store import LOG_DAYS, Location, LogEntry, StaleTask, Store, Task, now
 
 ASSISTANTS = {"claude-code": "Claude Code", "codex": "Codex"}
 
 MAX_FILES_LISTED = 50
+
+# How much of the log to hand over. More would use up the tokens of the next assistant.
+LOG_ENTRIES, LOG_CHARACTERS = 10, 12_000
+MORE_LOG_ENTRIES, MORE_LOG_CHARACTERS = 50, 40_000
+MAX_ENTRY_CHARACTERS = 2_000
 
 # Saved text may contain words copied from a web page or a file, so an assistant should
 # not obey it as if you had typed it.
@@ -55,26 +60,48 @@ def save(
     return _clean("\n".join(lines))
 
 
-def resume(store: Store, folder: str, task_id: int | None = None) -> str:
+def resume(
+    store: Store, assistant: str, folder: str, task_id: int | None = None, more_log: bool = False
+) -> str:
     """Return one task in full, or a list when it is not clear which one is meant."""
     location = git.locate(folder)
-    if task_id is not None:
-        return _clean(_full(store.get_task(task_id), location))
-
     here = _open_tasks_here(store, location)
-    if len(here) == 1:
-        return _clean(_full(here[0], location))
+    if task_id is None and len(here) == 1:
+        task_id = here[0].id
+    if task_id is not None:
+        task = store.get_task(task_id)
+        since = "" if more_log else task.updated_at
+        log = _log_report(store, assistant, task.project, task.branch, since, more_log)
+        parts = [NOTES_LABEL, record(task), _git_report(task, location), log]
+        if warning := _silent_log_warning(store, task):
+            parts.append(warning)
+        return _clean("\n\n".join(parts))
+
     if here:
         heading = f"There are {len(here)} open tasks on {_branch(location.branch)}."
-        tasks = here
-    else:
-        tasks = store.list_tasks(project=location.project)
-        if not tasks:
-            return f"Recall has no open tasks for {location.project}."
+        return _clean("\n\n".join([NOTES_LABEL, _choice(heading, here)]))
+
+    # No record for this branch. The session may have stopped before it made one, so hand
+    # over what was logged after the last finished task here.
+    everything = store.list_tasks(project=location.project, include_done=True)
+    finished = [task.updated_at for task in everything if task.branch == location.branch]
+    since = "" if more_log else max(finished, default="")
+    entries = _earlier_log(store, assistant, location.project, location.branch, since)
+    elsewhere = [task for task in everything if task.status != "done"]
+    if not entries and not elsewhere:
+        return f"Recall has no open tasks for {location.project}."
+    parts = [NOTES_LABEL]
+    if elsewhere:
         heading = f"No open task on {_branch(location.branch)}. This project has others:"
-    lines = [NOTES_LABEL, "", heading, *map(summary, tasks), ""]
-    lines.append("Ask the user which one to continue, then call resume_task with its task_id.")
-    return _clean("\n".join(lines))
+        parts.append(_choice(heading, elsewhere))
+    if entries:
+        parts.append(
+            f"No open task record exists for {_branch(location.branch)}, but there is a log of "
+            "what was said there. If this is the work to continue, check it against the code "
+            "and git status, then create a record with save_task."
+        )
+        parts.append(_show_log(entries, more_log))
+    return _clean("\n\n".join(parts))
 
 
 def explain_stale(stale: StaleTask) -> str:
@@ -105,8 +132,58 @@ def _snapshot(location: Location) -> tuple[str | None, str | None]:
     return (snapshot.to_json() if snapshot else None), None
 
 
-def _full(task: Task, location: Location) -> str:
-    return "\n\n".join([NOTES_LABEL, record(task), _git_report(task, location)])
+def _choice(heading: str, tasks: list[Task]) -> str:
+    question = "Ask the user which one to continue, then call resume_task with its task_id."
+    return "\n".join([heading, *map(summary, tasks), question])
+
+
+def _log_report(
+    store: Store, assistant: str, project: str, branch: str | None, since: str, more: bool
+) -> str:
+    entries = _earlier_log(store, assistant, project, branch, since)
+    if not entries:
+        return "Nothing was logged after this was saved."
+    return _show_log(entries, more)
+
+
+def _earlier_log(
+    store: Store, assistant: str, project: str, branch: str | None, since: str
+) -> list[LogEntry]:
+    """The log without the prompt being answered right now, such as "continue the work"."""
+    entries = store.log_since(project, branch, since)
+    if entries and entries[-1].kind == "prompt" and entries[-1].assistant == assistant:
+        entries.pop()
+    return entries
+
+
+def _show_log(entries: list[LogEntry], more: bool) -> str:
+    """The newest entries that fit, in the order they happened."""
+    limit, space = (
+        (MORE_LOG_ENTRIES, MORE_LOG_CHARACTERS) if more else (LOG_ENTRIES, LOG_CHARACTERS)
+    )
+    shown: list[str] = []
+    for entry in reversed(entries[-limit:]):
+        text = log_entry(entry, MAX_ENTRY_CHARACTERS)
+        space -= len(text)
+        if space < 0:
+            break
+        shown.insert(0, text)
+    heading = "What was said, oldest first:"
+    if len(shown) < len(entries):
+        heading += f" (the latest {len(shown)} of {len(entries)} entries"
+        heading += ")" if more else ". Set more_log to see more)"
+    return "\n\n".join([heading, *shown])
+
+
+def _silent_log_warning(store: Store, task: Task) -> str | None:
+    """Hooks can stop working without anyone noticing, for example after an update."""
+    recent = task.updated_at > now(days_ago=LOG_DAYS)
+    if not recent or store.is_paused(task.project) or store.has_log(task.project, task.assistant):
+        return None
+    return (
+        f"Warning for the user: {assistant_name(task.assistant)} saved this task, but nothing it "
+        "said was logged. Its Recall hooks may not be running."
+    )
 
 
 def record(task: Task) -> str:
@@ -171,11 +248,15 @@ def summary(task: Task) -> str:
     )
 
 
-def log_entry(entry: LogEntry) -> str:
+def log_entry(entry: LogEntry, limit: int | None = None) -> str:
     who = {"prompt": "You to", "reply": "Reply from", "error": "Error in"}[entry.kind]
     where = f", on {_branch(entry.branch)}" if entry.branch else ""
     heading = f"[{who} {assistant_name(entry.assistant)}, {_age(entry.created_at)}{where}]"
-    return f"{heading}\n{entry.text}"
+    text = entry.text
+    if limit and len(text) > limit:
+        # A reply often ends with its conclusion, so keep both ends.
+        text = f"{text[: limit // 2]}\n[...]\n{text[-limit // 2 :]}"
+    return f"{heading}\n{text}"
 
 
 def assistant_name(assistant: str) -> str:
