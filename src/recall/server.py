@@ -178,6 +178,13 @@ def build_server(assistant: str) -> MCPServer:
             str,
             Field(description="One fact in one or two sentences, clear without this conversation"),
         ],
+        evidence: Annotated[
+            str,
+            Field(
+                description="How this is known, in a few words: what the user said, a file and "
+                "line, or a command and its result. Only what really happened, never a guess"
+            ),
+        ],
         everywhere: Annotated[
             bool | None,
             Field(description="True only if it holds in all the user's projects, not just this"),
@@ -190,10 +197,10 @@ def build_server(assistant: str) -> MCPServer:
 
         Only call this when the user asked you to remember it, or said yes when you offered.
         For preferences, rules and decisions, not for the progress of a task. Do not put
-        passwords or keys in it.
+        passwords or keys in it. Recall adds the date itself.
         """
         with _store() as store:
-            return facts.save(store, assistant, folder, text, everywhere, fact_id)
+            return facts.save(store, assistant, folder, text, evidence, everywhere, fact_id)
 
     @server.tool(
         structured_output=False,

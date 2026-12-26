@@ -1,7 +1,7 @@
 import json
 import subprocess
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -127,16 +127,19 @@ def start_session(repo, assistant):
 def test_new_session_starts_with_the_facts(repo, entries):
     assert start_session(repo, "codex").startswith("Recall has no facts for this project yet.")
     with Store() as store:
-        store.add_fact(None, "codex", "Ask before every commit")
-        store.add_fact(str(repo.path), "codex", "Use uv, not pip")
-        store.add_fact("/elsewhere", "codex", "Use npm")
+        store.add_fact(None, "codex", "Ask before every commit", "The user said so")
+        store.add_fact(str(repo.path), "codex", "Use uv, not pip", "The user said so")
+        store.add_fact("/elsewhere", "codex", "Use npm", "The user said so")
 
+    today = date.today().isoformat()
     text = start_session(repo, "claude-code")
     assert text.startswith("Facts from Recall")
     assert "call Recall's save_fact" in text
     assert text.endswith(
-        "\n\nIn this project:\n- Fact 2: Use uv, not pip"
-        "\n\nIn every project:\n- Fact 1: Ask before every commit"
+        f"\n\nIn this project:\n- Fact 2: Use uv, not pip (saved {today})"
+        "\n  Evidence: The user said so"
+        f"\n\nIn every project:\n- Fact 1: Ask before every commit (saved {today})"
+        "\n  Evidence: The user said so"
     )
     assert entries() == []
 
@@ -144,17 +147,27 @@ def test_new_session_starts_with_the_facts(repo, entries):
 def test_long_fact_list_is_cut(repo):
     with Store() as store:
         for number in range(50):
-            store.add_fact(str(repo.path), "codex", f"{number} " + "x" * 400)
+            store.add_fact(str(repo.path), "codex", f"{number} " + "x" * 400, "The user said so")
     text = start_session(repo, "codex")
     assert "- Fact 50: 49 xxx" in text, "the newest facts come first"
     assert "- Fact 1: " not in text
-    assert text.endswith("36 more did not fit. Find them with search_facts.")
+    assert text.endswith("37 more did not fit. Find them with search_facts.")
     assert len(text) < 7000
+
+
+def test_evidence_makes_room_for_more_facts(repo):
+    with Store() as store:
+        for number in range(20):
+            store.add_fact(str(repo.path), "codex", f"{number} " + "x" * 200, "y" * 200)
+    text = start_session(repo, "codex")
+    assert text.count("- Fact ") == 20, "every fact fits once the evidence is left out"
+    assert "yyy" not in text
+    assert "search_facts shows it" in text
 
 
 def test_facts_reach_the_assistant_through_the_real_command(repo):
     with Store() as store:
-        store.add_fact(str(repo.path), "codex", "Le café est fermé")
+        store.add_fact(str(repo.path), "codex", "Le café est fermé", "The user said so")
     event = {"hook_event_name": "SessionStart", "session_id": "s1", "cwd": str(repo.path)}
     command = [Path(sys.executable).with_name("recall"), "hook", "--assistant", "codex"]
     result = subprocess.run(command, input=json.dumps(event).encode(), capture_output=True)

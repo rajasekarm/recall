@@ -5,6 +5,7 @@ and the text of both.
 """
 
 import re
+from datetime import datetime
 
 from recall import git
 from recall.store import Fact, RecallError, Store
@@ -25,6 +26,7 @@ HOW_TO_SAVE = (
     "When the user wants something remembered for later sessions, call Recall's save_fact. If "
     "you think something is worth remembering, ask first."
 )
+EVIDENCE_LEFT_OUT = "To save space, this list has no evidence. search_facts shows it."
 HERE, EVERYWHERE = "In this project:", "In every project:"
 
 
@@ -33,16 +35,17 @@ def save(
     assistant: str,
     folder: str,
     text: str,
+    evidence: str,
     everywhere: bool | None = None,
     fact_id: int | None = None,
 ) -> str:
-    """Save a new fact, or replace the text of the one with `fact_id`."""
+    """Save a new fact, or replace the text and evidence of the one with `fact_id`."""
     here = git.locate(folder).project
     if fact_id is None:
         project = None if everywhere else here
         related = _matches(store.list_facts(here), text)
-        fact = store.add_fact(project, assistant, text)
-        answer = [f"Saved fact {fact.id}, {_scope(fact)}: {fact.text}"]
+        fact = store.add_fact(project, assistant, text, evidence)
+        answer = [f"Saved fact {fact.id}, {_scope(fact)}: {fact.text}", _evidence(fact)]
         related = [other for other in related if other.id != fact.id][:3]
         if related:
             answer.append(
@@ -55,8 +58,11 @@ def save(
     old = _visible(store, fact_id, here)
     # Unless told otherwise, a fact stays true in the same places as before.
     project = old.project if everywhere is None else None if everywhere else here
-    fact = store.replace_fact(fact_id, project, assistant, text)
-    return f"Changed fact {fact.id}, {_scope(fact)}: {fact.text}\nIt used to say: {old.text}"
+    fact = store.replace_fact(fact_id, project, assistant, text, evidence)
+    answer = [f"Changed fact {fact.id}, {_scope(fact)}: {fact.text}", _evidence(fact)]
+    if old.text != fact.text:
+        answer.append(f"It used to say: {old.text}")
+    return "\n".join(answer)
 
 
 def search(store: Store, folder: str, words: str = "") -> str:
@@ -67,7 +73,7 @@ def search(store: Store, folder: str, words: str = "") -> str:
     found = _matches(facts, words) if words.strip() else facts
     if not found:
         return f"None of the {len(facts)} facts match. Leave out the words to see them all."
-    lines = [f"{line(fact)} ({_scope(fact)})" for fact in found[:MAX_FOUND]]
+    lines = [line(fact, _scope(fact)) for fact in found[:MAX_FOUND]]
     if len(found) > MAX_FOUND:
         lines.append(f"and {len(found) - MAX_FOUND} more. Search for words to find them.")
     return "\n".join(lines)
@@ -85,11 +91,14 @@ def session_list(store: Store, folder: str) -> str:
     if not facts:
         # Say so, or the assistant would call search_facts to be sure.
         return f"Recall has no facts for this project yet. {HOW_TO_SAVE}"
+    # Evidence helps to judge a fact, but knowing more facts helps more. So it is only here
+    # while everything fits.
+    evidence = sum(len(line(fact)) + 1 for fact in facts) <= MAX_LIST_CHARACTERS
     lines: list[str] = []
     space = MAX_LIST_CHARACTERS
     heading = None
     for shown, fact in enumerate(facts):
-        entry = line(fact)
+        entry = line(fact, evidence=evidence)
         space -= len(entry) + 1
         if space < 0:
             lines.append(f"\n{len(facts) - shown} more did not fit. Find them with search_facts.")
@@ -99,11 +108,26 @@ def session_list(store: Store, folder: str) -> str:
             heading = wanted
             lines.append(f"\n{heading}")
         lines.append(entry)
-    return "\n".join([f"{LIST_HEADING} {HOW_TO_SAVE}", *lines])
+    intro = f"{LIST_HEADING} {HOW_TO_SAVE}"
+    if not evidence:
+        intro += f" {EVIDENCE_LEFT_OUT}"
+    return "\n".join([intro, *lines])
 
 
-def line(fact: Fact) -> str:
-    return f"- Fact {fact.id}: {fact.text}"
+def line(fact: Fact, *notes: str, evidence: bool = True) -> str:
+    """A fact with the date it was saved, and its evidence on a second line."""
+    about = ", ".join([*notes, f"saved {day(fact.updated_at)}"])
+    text = f"- Fact {fact.id}: {fact.text} ({about})"
+    return f"{text}\n  {_evidence(fact)}" if evidence else text
+
+
+def day(saved: str) -> str:
+    """The date on the user's own clock. The database keeps times in UTC."""
+    return datetime.fromisoformat(saved).astimezone().date().isoformat()
+
+
+def _evidence(fact: Fact) -> str:
+    return f"Evidence: {fact.evidence or 'none recorded'}"
 
 
 def _scope(fact: Fact) -> str:

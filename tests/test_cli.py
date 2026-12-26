@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -103,17 +104,24 @@ def test_facts(repo, store, monkeypatch, capsys):
     main(["facts"])
     assert "No facts yet" in capsys.readouterr().out
 
-    store.add_fact(str(repo.path), "claude-code", "Uses pip")
-    store.replace_fact(1, str(repo.path), "codex", "Uses uv")
-    store.add_fact("/code/blog", "codex", "Uses npm")
+    store.add_fact(str(repo.path), "claude-code", "Uses pip", "The user said so")
+    store.replace_fact(1, str(repo.path), "codex", "Uses uv", "The user said so")
+    store.db.execute("UPDATE old_facts SET saved_at = '2026-01-05T12:00:00.000000+00:00'")
+    store.add_fact("/code/blog", "codex", "Uses npm", "The user said so")
     store.forget_fact(2)
     main(["facts"])
-    assert capsys.readouterr().out == f"{repo.path}\n- Fact 1: Uses uv\n"
+    today = date.today().isoformat()
+    listed = f"- Fact 1: Uses uv (saved {today})\n  Evidence: The user said so\n"
+    assert capsys.readouterr().out == f"{repo.path}\n{listed}"
     main(["facts", "--all"])
-    assert "/code/blog\n- Fact 2: Uses npm (forgotten)" in capsys.readouterr().out
+    assert (
+        f"/code/blog\n- Fact 2: Uses npm (forgotten {today}, saved {today})"
+        in capsys.readouterr().out
+    )
 
     main(["fact", "1"])
-    assert "Before, by Claude Code just now: Uses pip" in capsys.readouterr().out
+    old = f"  2026-01-05 to {today}, by Claude Code: Uses pip\n    Evidence: The user said so\n"
+    assert old in capsys.readouterr().out
     main(["fact", "1", "--delete"])
     assert main(["fact", "1"]) == 1
     assert "There is no fact 1." in capsys.readouterr().err
