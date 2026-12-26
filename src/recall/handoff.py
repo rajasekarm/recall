@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 
 from recall import git
-from recall.store import Location, StaleTask, Store, Task
+from recall.store import Location, LogEntry, StaleTask, Store, Task
 
 ASSISTANTS = {"claude-code": "Claude Code", "codex": "Codex"}
 
@@ -169,6 +169,13 @@ def summary(task: Task) -> str:
         f"- Task {task.id}: {task.title} ({task.status}, {_branch(task.branch)}, "
         f"saved by {assistant_name(task.assistant)} {_age(task.updated_at)})"
     )
+
+
+def log_entry(entry: LogEntry) -> str:
+    who = {"prompt": "You to", "reply": "Reply from", "error": "Error in"}[entry.kind]
+    where = f", on {_branch(entry.branch)}" if entry.branch else ""
+    heading = f"[{who} {assistant_name(entry.assistant)}, {_age(entry.created_at)}{where}]"
+    return f"{heading}\n{entry.text}"
 
 
 def assistant_name(assistant: str) -> str:

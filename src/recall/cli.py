@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
-from recall import __version__, git, handoff
+from recall import __version__, git, handoff, hook
 from recall.handoff import ASSISTANTS
 from recall.store import RecallError, Store
 
@@ -36,6 +36,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     checks = commands.add_parser("checks", help="show how often resumed records were right")
     checks.set_defaults(run=run_checks)
+
+    log = commands.add_parser("log", help="show the work log of this project")
+    log.add_argument("--delete", action="store_true", help="delete this project's log instead")
+    log.set_defaults(run=run_log)
+
+    pause = commands.add_parser("pause", help="stop logging this project")
+    pause.set_defaults(run=run_pause, paused=True)
+    unpause = commands.add_parser("unpause", help="log this project again")
+    unpause.set_defaults(run=run_pause, paused=False)
+
+    event = commands.add_parser("hook", help="log one event (run by the assistant, not by you)")
+    event.add_argument("--assistant", required=True, choices=ASSISTANTS)
+    event.set_defaults(run=run_hook)
 
     mcp = commands.add_parser("mcp", help="run the tools (started by the assistant, not by you)")
     mcp.add_argument("--assistant", required=True, choices=ASSISTANTS)
@@ -96,6 +109,40 @@ def run_checks(options: argparse.Namespace) -> int:
                 f"checked by {handoff.assistant_name(check.checker)}): "
                 f"{check.note or 'no note'}"
             )
+    return 0
+
+
+def run_log(options: argparse.Namespace) -> int:
+    project = git.locate(Path.cwd()).project
+    with Store() as store:
+        if options.delete:
+            print(f"Deleted {store.delete_log(project)} entries.")
+            return 0
+        entries = store.list_log(project, limit=50)
+        paused = store.is_paused(project)
+    for entry in entries:
+        print(handoff.log_entry(entry), end="\n\n")
+    if not entries:
+        print("Nothing is logged for this project.")
+    if paused:
+        print("The log is paused for this project. To start it again: recall unpause")
+    return 0
+
+
+def run_pause(options: argparse.Namespace) -> int:
+    project = git.locate(Path.cwd()).project
+    with Store() as store:
+        store.set_paused(project, options.paused)
+    if options.paused:
+        print(f"Paused the work log for {project}. Task records are still saved.")
+        print("To delete what is already logged: recall log --delete")
+    else:
+        print(f"The work log is on for {project}.")
+    return 0
+
+
+def run_hook(options: argparse.Namespace) -> int:
+    hook.handle(options.assistant, sys.stdin.read())
     return 0
 
 

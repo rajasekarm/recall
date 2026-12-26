@@ -26,6 +26,28 @@ for skill in recall-resume recall-handoff; do
 done
 ```
 
+Last, add the hooks, which save your prompts and the replies. In `~/.claude/settings.json`,
+merge this with what is already there, using the full path that `command -v recall` prints:
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "/full/path/recall hook --assistant claude-code", "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "/full/path/recall hook --assistant claude-code", "timeout": 10 }] }
+    ],
+    "StopFailure": [
+      { "hooks": [{ "type": "command", "command": "/full/path/recall hook --assistant claude-code", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+Do the same in `~/.codex/hooks.json` with `--assistant codex` and without `StopFailure`,
+which Codex does not have. Then type `/hooks` in Codex and trust them.
+
 If the first command says its folder is not on your `PATH`, run `uv tool update-shell` and
 open a new terminal. Restart any open Claude Code or Codex session.
 
@@ -48,6 +70,12 @@ in Claude Code.
 | `recall show 3` | Shows everything saved about task 3 |
 | `recall delete 3` | Deletes task 3 for good |
 | `recall checks` | Shows how often a resumed record was correct, incomplete or wrong |
+| `recall log` | Shows the latest logged prompts and replies of this project |
+| `recall log --delete` | Deletes the whole log of this project |
+| `recall pause` | Stops logging this project. `recall unpause` starts it again |
+
+The log keeps your prompts and the final reply to each one for 14 days. Common key and
+password formats are hidden before anything is saved, but this cannot catch every secret.
 
 The assistant that resumes a task gives the verdicts in `recall checks`, so treat them as
 an estimate.
@@ -55,7 +83,7 @@ an estimate.
 ## Disconnecting
 
 To disconnect, run `claude mcp remove --scope user recall`, `codex mcp remove recall` and
-`uv tool uninstall recall`, then delete the four skill links.
+`uv tool uninstall recall`, then delete the four skill links and the hooks.
 
 Your tasks are kept in `~/.recall/recall.db` on this machine. Resuming a task sends its
 record to the company behind that assistant.

@@ -10,13 +10,18 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, fields
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from recall.secrets import mask
 
 STATUSES = ("active", "paused", "done")
 
 # How long a process waits when the other assistant is writing at the same moment.
 BUSY_TIMEOUT_MS = 5000
+
+LOG_DAYS = 14
+MAX_LOG_TEXT = 20_000
 
 # Each entry moves the database forward by one version. To change the tables, add a new
 # entry at the end. Never edit an old one, because existing files have already run it.
@@ -56,6 +61,21 @@ MIGRATIONS = [
         note       TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
     )
+    """,
+    """
+    CREATE TABLE log (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        session    TEXT NOT NULL,
+        assistant  TEXT NOT NULL,
+        project    TEXT NOT NULL,
+        branch     TEXT,
+        kind       TEXT NOT NULL CHECK (kind IN ('prompt', 'reply', 'error')),
+        text       TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX log_by_project ON log (project, created_at);
+    CREATE INDEX log_by_time ON log (created_at);
+    CREATE TABLE paused_projects (project TEXT PRIMARY KEY);
     """,
 ]
 
@@ -105,6 +125,20 @@ class Check:
     created_at: str
 
 
+@dataclass(frozen=True)
+class LogEntry:
+    """One prompt, reply or error. `session` tells the assistant's sessions apart."""
+
+    id: int
+    session: str
+    assistant: str
+    project: str
+    branch: str | None
+    kind: str
+    text: str
+    created_at: str
+
+
 # The fields an assistant writes. Recall fills in all the others itself.
 ASSISTANT_FIELDS = ("title", "goal", "done", "next", "failed", "how_to_test", "status")
 
@@ -125,9 +159,10 @@ class StaleTask(RecallError):
         self.current = current
 
 
-def now() -> str:
+def now(days_ago: int = 0) -> str:
     """The time in UTC, in a fixed-width format, so sorting the text sorts by time."""
-    return datetime.now(UTC).isoformat(timespec="microseconds")
+    time = datetime.now(UTC) - timedelta(days=days_ago)
+    return time.isoformat(timespec="microseconds")
 
 
 def default_path() -> Path:
@@ -144,8 +179,11 @@ class Store:
         self.db = sqlite3.connect(self.path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        # Overwrite deleted text with zeros, so it does not linger in the file.
+        self.db.execute("PRAGMA secure_delete = ON")
         _use_write_ahead_log(self.db)
         _migrate(self.db)
+        self._delete_old_log()
 
     def close(self) -> None:
         self.db.close()
@@ -160,7 +198,7 @@ class Store:
         self, location: Location, assistant: str, snapshot: str | None = None, **values: str
     ) -> Task:
         """Start a record. `title` and `goal` are required, the other fields are optional."""
-        _check_values(values)
+        values = _checked(values)
         for name in ("title", "goal"):
             if not values.get(name, "").strip():
                 raise RecallError(f"A new task needs a {name}.")
@@ -194,7 +232,7 @@ class Store:
         The version check and the write are one SQL statement. If they were two, the other
         assistant could save between them and its update would be lost.
         """
-        _check_values(values)
+        values = _checked(values)
         for name in ("title", "goal"):
             if name in values and not values[name].strip():
                 raise RecallError(f"The {name} cannot be empty.")
@@ -254,13 +292,59 @@ class Store:
         self.db.execute(
             "INSERT INTO checks (task_id, version, author, checker, verdict, note, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (task_id, version, author, checker, verdict, note or "", now()),
+            (task_id, version, author, checker, verdict, mask(note or ""), now()),
         )
 
     def list_checks(self) -> list[Check]:
         """Every verdict, newest first."""
         rows = self.db.execute("SELECT * FROM checks ORDER BY id DESC")
         return [Check(**dict(row)) for row in rows]
+
+    def add_log(
+        self, location: Location, assistant: str, session: str, kind: str, text: str
+    ) -> None:
+        """Log one prompt, reply or error, unless the log is paused for this project."""
+        # Mask before cutting. The other way round, half a key could be left at the cut.
+        text = mask(text)
+        if len(text) > MAX_LOG_TEXT:
+            text = text[:MAX_LOG_TEXT] + f"\n[cut, {len(text) - MAX_LOG_TEXT} more characters]"
+        self.db.execute(
+            """
+            INSERT INTO log (session, assistant, project, branch, kind, text, created_at)
+            SELECT ?, ?, ?, ?, ?, ?, ?
+            WHERE NOT EXISTS (SELECT 1 FROM paused_projects WHERE project = ?)
+            """,
+            (session, assistant, location.project, location.branch, kind, text, now())
+            + (location.project,),
+        )
+
+    def list_log(self, project: str, limit: int) -> list[LogEntry]:
+        """The latest entries of a project, oldest first."""
+        rows = self.db.execute(
+            "SELECT * FROM log WHERE project = ? ORDER BY id DESC LIMIT ?", (project, limit)
+        ).fetchall()
+        return [LogEntry(**dict(row)) for row in reversed(rows)]
+
+    def delete_log(self, project: str) -> int:
+        """Delete a project's whole log, and return how many entries there were."""
+        return self.db.execute("DELETE FROM log WHERE project = ?", (project,)).rowcount
+
+    def set_paused(self, project: str, paused: bool) -> None:
+        if paused:
+            self.db.execute("INSERT OR IGNORE INTO paused_projects VALUES (?)", (project,))
+        else:
+            self.db.execute("DELETE FROM paused_projects WHERE project = ?", (project,))
+
+    def is_paused(self, project: str) -> bool:
+        found = self.db.execute("SELECT 1 FROM paused_projects WHERE project = ?", (project,))
+        return found.fetchone() is not None
+
+    def _delete_old_log(self) -> None:
+        """Runs whenever Recall is used, so nothing has to be scheduled."""
+        limit = (now(days_ago=LOG_DAYS),)
+        # Look first, because even a DELETE that finds nothing has to wait for other writers.
+        if self.db.execute("SELECT 1 FROM log WHERE created_at < ? LIMIT 1", limit).fetchone():
+            self.db.execute("DELETE FROM log WHERE created_at < ?", limit)
 
     @contextmanager
     def _transaction(self) -> Iterator[None]:
@@ -278,13 +362,15 @@ def _to_task(row: sqlite3.Row) -> Task:
     return Task(**{field.name: row[field.name] for field in fields(Task)})
 
 
-def _check_values(values: dict[str, str]) -> None:
+def _checked(values: dict[str, str]) -> dict[str, str]:
+    """Refuse bad fields, and hide secrets in the good ones."""
     # The names go into the SQL text, so only names from our own list may pass.
     unknown = set(values) - set(ASSISTANT_FIELDS)
     if unknown:
         raise TypeError(f"Unknown task fields: {', '.join(sorted(unknown))}")
     if values.get("status", "active") not in STATUSES:
         raise RecallError(f"Status must be one of: {', '.join(STATUSES)}.")
+    return {name: mask(value) for name, value in values.items()}
 
 
 def _create_private_file(path: Path) -> None:
