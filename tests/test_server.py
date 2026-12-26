@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 from mcp import Client, StdioServerParameters
+from mcp.shared.exceptions import MCPError
+from mcp.types import ElicitResult
 
 from recall.server import INSTRUCTIONS, build_server
 from recall.store import Store
@@ -40,9 +42,26 @@ async def claude(repo):
         yield Assistant(client, repo.path)
 
 
+class User:
+    """Stands in for the user in front of Codex, who is shown Recall's questions."""
+
+    def __init__(self):
+        self.reply = ElicitResult(action="accept", content={"answer": "Yes"})
+        self.questions = []
+
+    async def answer(self, context, question):
+        self.questions.append(question)
+        return self.reply
+
+
 @pytest.fixture
-async def codex(repo):
-    async with Client(build_server("codex")) as client:
+def user():
+    return User()
+
+
+@pytest.fixture
+async def codex(repo, user):
+    async with Client(build_server("codex"), elicitation_callback=user.answer) as client:
         yield Assistant(client, repo.path)
 
 
@@ -170,6 +189,7 @@ async def test_what_an_assistant_is_told(claude):
         "resume_task",
         "search_history",
         "save_fact",
+        "change_fact",
         "search_facts",
         "forget_fact",
     }
@@ -193,7 +213,9 @@ async def test_a_fact_saved_in_one_assistant_is_found_in_the_other(claude, codex
     assert "Fact 2: Ask before every commit (in every project," in await codex.call("search_facts")
     assert "None of the 2 facts match" in await codex.call("search_facts", words="database")
 
-    changed = await codex.call("save_fact", fact_id=2, text="Commit without asking", evidence=SAID)
+    changed = await codex.call(
+        "change_fact", fact_id=2, text="Commit without asking", evidence=SAID
+    )
     assert "Changed fact 2, in every project" in changed
     assert "It used to say: Ask before every commit" in changed
 
@@ -222,16 +244,83 @@ async def test_facts_of_another_project_are_out_of_reach(claude, tmp_path):
     await claude.call("save_fact", text="Uses uv", evidence=SAID)
     claude.folder = str(tmp_path)
     assert "no facts" in await claude.call("search_facts")
-    for tool, extra in (("save_fact", {"text": "Uses pip", "evidence": SAID}), ("forget_fact", {})):
+    for tool, extra in (
+        ("change_fact", {"text": "Uses pip", "evidence": SAID}),
+        ("forget_fact", {}),
+    ):
         refusal = await claude.call(tool, fails=True, fact_id=1, **extra)
         assert refusal.endswith("Fact 1 belongs to another project.")
 
 
-async def test_changing_facts_is_marked_so_that_codex_asks(claude):
-    tools = {tool.name: tool for tool in (await claude.client.list_tools()).tools}
-    assert tools["save_fact"].annotations.destructive_hint
-    assert tools["forget_fact"].annotations.destructive_hint
-    assert tools["search_facts"].annotations.read_only_hint
+async def test_a_new_fact_is_saved_without_a_question(codex, user):
+    saved = await codex.call("save_fact", text="Use tabs", evidence=SAID)
+    assert "Tell the user in one line what you saved." in saved
+    assert user.questions == []
+
+
+async def test_codex_users_see_what_they_agree_to(codex, user):
+    await codex.call("save_fact", text="Use tabs", evidence=SAID)
+    await codex.call("change_fact", fact_id=1, text="Use spaces", evidence="setup.cfg:3")
+    await codex.call("forget_fact", fact_id=1)
+
+    changed, forgotten = (each.message for each in user.questions)
+    assert "In this project: Use spaces\nEvidence: setup.cfg:3" in changed
+    assert "It now says, in this project: Use tabs" in changed
+    assert "Forget this" in forgotten
+    assert "Fact 1, in this project: Use spaces" in forgotten
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        ElicitResult(action="accept", content={"answer": "No"}),
+        ElicitResult(action="accept", content={}),  # how Codex approves an empty form by itself
+        ElicitResult(action="decline"),
+        ElicitResult(action="cancel"),
+    ],
+    ids=["no", "empty", "decline", "cancel"],
+)
+async def test_codex_changes_no_fact_without_a_yes(codex, user, reply):
+    await codex.call("save_fact", text="Use tabs", evidence=SAID)
+    user.reply = reply
+    await codex.call("change_fact", fails=True, fact_id=1, text="Use spaces", evidence=SAID)
+    await codex.call("forget_fact", fails=True, fact_id=1)
+
+    assert len(user.questions) == 2
+    with Store() as store:
+        assert store.get_fact(1).text == "Use tabs"
+        assert not store.get_fact(1).forgotten_at
+
+
+async def test_codex_changes_no_fact_if_it_cannot_show_a_question(repo):
+    async with Client(build_server("codex")) as client:
+        await Assistant(client, repo.path).call("save_fact", text="Use tabs", evidence=SAID)
+        with pytest.raises(MCPError, match="elicitation"):
+            await client.call_tool("forget_fact", {"folder": str(repo.path), "fact_id": 1})
+    with Store() as store:
+        assert not store.get_fact(1).forgotten_at
+
+
+async def test_nobody_is_asked_about_a_change_that_cannot_work(codex, user):
+    await codex.call("save_fact", text="Use tabs", evidence=SAID)
+    change = {"fact_id": 1, "text": "Use spaces", "evidence": " "}
+    assert "needs evidence" in await codex.call("change_fact", fails=True, **change)
+    assert "no fact 9" in await codex.call("forget_fact", fails=True, fact_id=9)
+    await codex.call("forget_fact", fact_id=1)
+    assert "was forgotten" in await codex.call("forget_fact", fails=True, fact_id=1)
+    assert len(user.questions) == 1
+
+
+async def test_each_user_is_asked_once(claude, codex):
+    """Claude Code asks because of its own rule, and Codex because Recall sends a question. The
+    destructive mark would make Codex ask a second time."""
+    for assistant, marked in ((claude, True), (codex, False)):
+        tools = {tool.name: tool for tool in (await assistant.client.list_tools()).tools}
+        assert not tools["save_fact"].annotations.destructive_hint
+        for name in ("change_fact", "forget_fact"):
+            assert tools[name].annotations.destructive_hint == marked
+            assert "consent" not in tools[name].input_schema["properties"]
+        assert tools["search_facts"].annotations.read_only_hint
 
 
 async def test_verdict_on_a_record_is_kept(claude, codex):

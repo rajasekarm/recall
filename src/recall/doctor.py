@@ -17,6 +17,7 @@ TOOLS = {
     "resume_task",
     "search_history",
     "save_fact",
+    "change_fact",
     "search_facts",
     "forget_fact",
 }

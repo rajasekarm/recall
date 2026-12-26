@@ -514,7 +514,7 @@ class Store:
 
     def add_fact(self, project: str | None, assistant: str, text: str, evidence: str) -> Fact:
         """Save a new fact. If one already says exactly this, only its evidence is replaced."""
-        text, evidence = _fact_text(text), _evidence(evidence)
+        text, evidence = fact_text(text), fact_evidence(evidence)
         with self._transaction():
             same = self.db.execute(
                 "SELECT id, evidence FROM facts "
@@ -541,16 +541,16 @@ class Store:
         Unlike a task, this asks for no version. If both assistants change a fact at the same
         moment, the last one wins and the other text is still in `old_facts`.
         """
-        text, evidence = _fact_text(text), _evidence(evidence)
+        text, evidence = fact_text(text), fact_evidence(evidence)
         with self._transaction():
-            self._current_fact(fact_id)
+            self.current_fact(fact_id)
             self._replace_fact(fact_id, project, assistant, text, evidence)
             return self.get_fact(fact_id)
 
     def forget_fact(self, fact_id: int) -> Fact:
         """Stop using a fact. The row stays, so a mistake can be looked up."""
         with self._transaction():
-            fact = self._current_fact(fact_id)
+            fact = self.current_fact(fact_id)
             self.db.execute("UPDATE facts SET forgotten_at = ? WHERE id = ?", (now(), fact_id))
         return fact
 
@@ -618,7 +618,7 @@ class Store:
             (project, text, evidence, assistant, now(), fact_id),
         )
 
-    def _current_fact(self, fact_id: int) -> Fact:
+    def current_fact(self, fact_id: int) -> Fact:
         fact = self.get_fact(fact_id)
         if fact.forgotten_at:
             raise RecallError(f"Fact {fact_id} was forgotten. Save it as a new fact instead.")
@@ -664,7 +664,7 @@ def _checked(values: dict[str, str]) -> dict[str, str]:
     return {name: mask(value) for name, value in values.items()}
 
 
-def _fact_text(text: str) -> str:
+def fact_text(text: str) -> str:
     """One line with no secrets, short enough that a whole list of facts stays cheap to load."""
     text = mask(" ".join(text.split()))
     if not text:
@@ -677,7 +677,7 @@ def _fact_text(text: str) -> str:
     return text
 
 
-def _evidence(text: str) -> str:
+def fact_evidence(text: str) -> str:
     """One short line with no secrets, like the fact itself."""
     text = mask(" ".join(text.split()))
     if not text:

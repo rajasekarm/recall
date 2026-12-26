@@ -31,19 +31,21 @@ ask which ones to keep.
 
 ## 3. Save it
 
-Call Recall's `search_facts` first, with the subject in `words`. Then call `save_fact` with the
-full path of the folder you are working in:
+Call Recall's `search_facts` first, with the subject in `words`. Then use the full path of the
+folder you are working in:
 
-- If a saved fact covers the same subject, send its `fact_id`, so the new text
+- For something new, call `save_fact`. Nothing asks the user to approve it, so if it was your own
+  idea, ask them first and wait for a yes.
+- If a saved fact covers the same subject, call `change_fact` with its `fact_id`, so the new text
   and evidence replace it.
 - Set `everywhere` only if the user means all their projects. A preference about how you work
   often is, and anything about this code is not. If you cannot tell, leave it out.
 
 If the user only wants something gone, call `forget_fact` instead.
 
-The assistant may ask the user to approve the call. If they refuse, do not try again.
+The user is asked to approve a change, or forgetting. If they refuse, or could not be asked, do
+not try again, and do not save a second fact instead. Say that nothing was changed.
 
 ## 4. Tell the user
 
-Repeat the saved fact and its evidence in one or two lines, and say if it is for this
-project or for all of them.
+Say in one line what you saved, and if it is for this project or for all of them.
