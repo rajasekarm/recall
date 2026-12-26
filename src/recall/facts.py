@@ -19,6 +19,12 @@ LIST_HEADING = (
     "the user says otherwise now. If one no longer matches the project, tell the user and offer "
     "to correct it with save_fact."
 )
+# Codex shows the model only the first paragraph of the server's instructions, so the rule for
+# saving has to be here too.
+HOW_TO_SAVE = (
+    "When the user wants something remembered for later sessions, call Recall's save_fact. If "
+    "you think something is worth remembering, ask first."
+)
 HERE, EVERYWHERE = "In this project:", "In every project:"
 
 
@@ -78,7 +84,7 @@ def session_list(store: Store, folder: str) -> str:
     facts = store.list_facts(git.locate(folder).project)
     if not facts:
         # Say so, or the assistant would call search_facts to be sure.
-        return "Recall has no facts for this project yet."
+        return f"Recall has no facts for this project yet. {HOW_TO_SAVE}"
     lines: list[str] = []
     space = MAX_LIST_CHARACTERS
     heading = None
@@ -93,7 +99,7 @@ def session_list(store: Store, folder: str) -> str:
             heading = wanted
             lines.append(f"\n{heading}")
         lines.append(entry)
-    return "\n".join([LIST_HEADING, *lines])
+    return "\n".join([f"{LIST_HEADING} {HOW_TO_SAVE}", *lines])
 
 
 def line(fact: Fact) -> str:

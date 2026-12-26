@@ -125,7 +125,7 @@ def start_session(repo, assistant):
 
 
 def test_new_session_starts_with_the_facts(repo, entries):
-    assert start_session(repo, "codex") == "Recall has no facts for this project yet."
+    assert start_session(repo, "codex").startswith("Recall has no facts for this project yet.")
     with Store() as store:
         store.add_fact(None, "codex", "Ask before every commit")
         store.add_fact(str(repo.path), "codex", "Use uv, not pip")
@@ -133,6 +133,7 @@ def test_new_session_starts_with_the_facts(repo, entries):
 
     text = start_session(repo, "claude-code")
     assert text.startswith("Facts from Recall")
+    assert "call Recall's save_fact" in text
     assert text.endswith(
         "\n\nIn this project:\n- Fact 2: Use uv, not pip"
         "\n\nIn every project:\n- Fact 1: Ask before every commit"

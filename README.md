@@ -58,8 +58,8 @@ every commit". Say "remember that ..." in either assistant, or run `/recall-save
 Code or `$recall-save` in Codex.
 
 - **Nothing is saved without your yes.** An assistant may suggest a fact, and both ask for
-  your approval before they save, change or forget one. The exception is Codex with approvals
-  turned off: then only its instructions tell it to ask.
+  your approval before they save, change or forget one. The exception is Codex, if you turn
+  approvals off or choose "Always allow": then only its instructions tell it to ask.
 - **A fact is for one project** unless you say that it is for all of them.
 - **New sessions start with your facts**, up to about 1,500 tokens of them. The rest are found
   by search.
