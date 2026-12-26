@@ -60,6 +60,7 @@ in Claude Code.
 | `recall log` | Shows the latest logged prompts and replies of this project |
 | `recall log --delete` | Deletes the whole log of this project |
 | `recall pause` | Stops logging this project. `recall unpause` starts it again |
+| `recall doctor` | Checks that the tools, hooks and skills still work in both assistants |
 
 The log keeps your prompts and the final reply to each one for 14 days. Common key and
 password formats are hidden before anything is saved, but this cannot catch every secret.

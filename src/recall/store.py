@@ -340,6 +340,11 @@ class Store:
         )
         return found.fetchone() is not None
 
+    def last_logged(self, assistant: str) -> str | None:
+        """When an assistant last logged anything, in any project."""
+        found = self.db.execute("SELECT max(created_at) FROM log WHERE assistant = ?", (assistant,))
+        return found.fetchone()[0]
+
     def delete_log(self, project: str) -> int:
         """Delete a project's whole log, and return how many entries there were."""
         return self.db.execute("DELETE FROM log WHERE project = ?", (project,)).rowcount

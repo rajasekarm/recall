@@ -288,6 +288,24 @@ def _remove_hooks(hooks: dict, event: str) -> None:
         del hooks[event]
 
 
+def hook_programs(assistant: Assistant) -> dict[str, str]:
+    """For each event with a Recall hook, the program that hook starts."""
+    try:
+        settings = json.loads(assistant.hooks_file.read_text(encoding="utf-8"))
+        return {
+            event: shlex.split(each["command"])[0]
+            for event, groups in settings.get("hooks", {}).items()
+            for group in groups
+            for each in group["hooks"]
+            if _is_our_hook(each)
+        }
+    except FileNotFoundError:
+        return {}
+    except (ValueError, TypeError, AttributeError, KeyError) as error:
+        path = _short(assistant.hooks_file)
+        raise RecallError(f"{path} could not be read: {error!r}") from error
+
+
 def _is_our_hook(hook: dict) -> bool:
     return bool(_OUR_HOOK.search(hook.get("command", "")))
 

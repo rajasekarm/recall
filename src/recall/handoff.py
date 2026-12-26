@@ -109,7 +109,7 @@ def explain_stale(stale: StaleTask) -> str:
     task = stale.current
     return _clean(
         f"Not saved. Task {task.id} is now at version {task.version}, saved by "
-        f"{assistant_name(task.assistant)} {_age(task.updated_at)}. Merge your update into the "
+        f"{assistant_name(task.assistant)} {age(task.updated_at)}. Merge your update into the "
         f"record below, then save again with version {task.version}.\n\n{NOTES_LABEL}\n\n"
         f"{record(task)}"
     )
@@ -199,7 +199,7 @@ def record(task: Task) -> str:
         text = text.strip() or "(nothing saved)"
         lines.append(f"{label}:\n{text}" if "\n" in text else f"{label}: {text}")
     lines.append(
-        f"Saved by {assistant_name(task.assistant)} {_age(task.updated_at)}, "
+        f"Saved by {assistant_name(task.assistant)} {age(task.updated_at)}, "
         f"on {_branch(task.branch)}, in {task.folder}"
     )
     return "\n".join(lines)
@@ -244,14 +244,14 @@ def _git_report(task: Task, location: Location) -> str:
 def summary(task: Task) -> str:
     return (
         f"- Task {task.id}: {task.title} ({task.status}, {_branch(task.branch)}, "
-        f"saved by {assistant_name(task.assistant)} {_age(task.updated_at)})"
+        f"saved by {assistant_name(task.assistant)} {age(task.updated_at)})"
     )
 
 
 def log_entry(entry: LogEntry, limit: int | None = None) -> str:
     who = {"prompt": "You to", "reply": "Reply from", "error": "Error in"}[entry.kind]
     where = f", on {_branch(entry.branch)}" if entry.branch else ""
-    heading = f"[{who} {assistant_name(entry.assistant)}, {_age(entry.created_at)}{where}]"
+    heading = f"[{who} {assistant_name(entry.assistant)}, {age(entry.created_at)}{where}]"
     text = entry.text
     if limit and len(text) > limit:
         # A reply often ends with its conclusion, so keep both ends.
@@ -267,7 +267,7 @@ def _branch(branch: str | None) -> str:
     return f"branch {branch}" if branch else "no branch"
 
 
-def _age(saved: str) -> str:
+def age(saved: str) -> str:
     minutes = int((datetime.now(UTC) - datetime.fromisoformat(saved)).total_seconds() // 60)
     for size, unit in ((1440, "day"), (60, "hour"), (1, "minute")):
         if minutes >= size:
