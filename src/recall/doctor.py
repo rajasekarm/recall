@@ -12,7 +12,7 @@ from datetime import datetime
 from recall import handoff, hook, install
 from recall.store import LOG_DAYS, RecallError, Store, now
 
-TOOLS = {"save_task", "resume_task"}
+TOOLS = {"save_task", "resume_task", "save_fact", "search_facts", "forget_fact"}
 START_SECONDS = 20
 
 
@@ -37,9 +37,11 @@ def examine() -> Results:
     results = Results()
     results.lines.append("Recall:")
     last_logged: dict[str, str | None] = {}
+    facts_loaded: dict[str, str | None] = {}
     try:
         with Store() as store:
             count = len(store.list_tasks(include_done=True))
+            facts_loaded = {each.id: store.facts_loaded(each.id) for each in install.assistants()}
             last_logged = {each.id: store.last_logged(each.id) for each in install.assistants()}
     except (RecallError, sqlite3.Error, OSError) as error:
         results.bad(f"the database could not be opened: {error}")
@@ -58,6 +60,7 @@ def examine() -> Results:
         _check_skills(assistant, results)
         if _check_hooks(assistant, results):
             _check_log(assistant, last_logged.get(assistant.id), results)
+            _check_facts(assistant, facts_loaded.get(assistant.id), results)
     if not found:
         results.bad("neither the claude nor the codex command was found")
     return results
@@ -115,7 +118,7 @@ def _check_skills(assistant: install.Assistant, results: Results) -> None:
     if missing:
         results.bad(f"missing skills: {', '.join(missing)}")
     else:
-        results.good("both skills are in place")
+        results.good("the skills are in place")
 
 
 def _check_hooks(assistant: install.Assistant, results: Results) -> bool:
@@ -141,12 +144,27 @@ def _check_log(assistant: install.Assistant, last: str | None, results: Results)
     if last:
         results.good(f"last logged {handoff.age(last)}")
         return
-    text = f"nothing was logged in the last {LOG_DAYS} days. If you used {assistant.name}, "
+    results.note(
+        f"nothing was logged in the last {LOG_DAYS} days. If you used {assistant.name}, "
+        + _hook_advice(assistant)
+    )
+
+
+def _check_facts(assistant: install.Assistant, last: str | None, results: Results) -> None:
+    """Codex trusts each hook separately, so the log can work while this one does not."""
+    if last:
+        results.good(f"facts last loaded {handoff.age(last)}")
+        return
+    results.note(
+        f"facts were never loaded. If you started {assistant.name} since the install, "
+        + _hook_advice(assistant)
+    )
+
+
+def _hook_advice(assistant: install.Assistant) -> str:
     if assistant.id == "codex":
-        text += "type /hooks in Codex and trust Recall's hooks"
-    else:
-        text += "restart it"
-    results.note(text)
+        return "type /hooks in Codex and trust Recall's hooks"
+    return "restart it"
 
 
 def _check_hook_errors(results: Results) -> None:

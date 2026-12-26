@@ -53,7 +53,6 @@ def test_running_out_of_tokens_is_logged(send, entries):
 
 def test_events_without_text_are_skipped(send, entries):
     send("Stop", last_assistant_message=None)
-    send("SessionStart", source="startup")
     assert entries() == []
     assert not hook.error_log().exists()
 
@@ -118,6 +117,48 @@ def test_bad_input_never_disturbs_the_assistant(text, capsys):
     hook.handle("codex", text)
     assert capsys.readouterr() == ("", "")
     assert "codex" in hook.error_log().read_text()
+
+
+def start_session(repo, assistant):
+    event = {"hook_event_name": "SessionStart", "source": "startup", "cwd": str(repo.path)}
+    return hook.handle(assistant, json.dumps({**event, "session_id": "s1"}))
+
+
+def test_new_session_starts_with_the_facts(repo, entries):
+    assert start_session(repo, "codex").startswith("Recall has no facts for this project yet.")
+    with Store() as store:
+        store.add_fact(None, "codex", "Ask before every commit")
+        store.add_fact(str(repo.path), "codex", "Use uv, not pip")
+        store.add_fact("/elsewhere", "codex", "Use npm")
+
+    text = start_session(repo, "claude-code")
+    assert text.startswith("Facts from Recall")
+    assert "call Recall's save_fact" in text
+    assert text.endswith(
+        "\n\nIn this project:\n- Fact 2: Use uv, not pip"
+        "\n\nIn every project:\n- Fact 1: Ask before every commit"
+    )
+    assert entries() == []
+
+
+def test_long_fact_list_is_cut(repo):
+    with Store() as store:
+        for number in range(50):
+            store.add_fact(str(repo.path), "codex", f"{number} " + "x" * 400)
+    text = start_session(repo, "codex")
+    assert "- Fact 50: 49 xxx" in text, "the newest facts come first"
+    assert "- Fact 1: " not in text
+    assert text.endswith("36 more did not fit. Find them with search_facts.")
+    assert len(text) < 7000
+
+
+def test_facts_reach_the_assistant_through_the_real_command(repo):
+    with Store() as store:
+        store.add_fact(str(repo.path), "codex", "Le café est fermé")
+    event = {"hook_event_name": "SessionStart", "session_id": "s1", "cwd": str(repo.path)}
+    command = [Path(sys.executable).with_name("recall"), "hook", "--assistant", "codex"]
+    result = subprocess.run(command, input=json.dumps(event).encode(), capture_output=True)
+    assert "- Fact 1: Le café est fermé" in result.stdout.decode()
 
 
 def test_real_command_prints_nothing(repo, entries):

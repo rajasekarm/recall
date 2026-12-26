@@ -22,6 +22,7 @@ BUSY_TIMEOUT_MS = 5000
 
 LOG_DAYS = 14
 MAX_LOG_TEXT = 20_000
+MAX_FACT_TEXT = 500
 
 # Each entry moves the database forward by one version. To change the tables, add a new
 # entry at the end. Never edit an old one, because existing files have already run it.
@@ -77,6 +78,32 @@ MIGRATIONS = [
     CREATE INDEX log_by_time ON log (created_at);
     CREATE TABLE paused_projects (project TEXT PRIMARY KEY);
     """,
+    # `facts` holds each fact as it is now, and `old_facts` what it said before. A fact with
+    # no project is true everywhere. A forgotten fact stays, but is never given to anyone.
+    """
+    CREATE TABLE facts (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        project      TEXT,
+        text         TEXT NOT NULL,
+        version      INTEGER NOT NULL DEFAULT 1,
+        assistant    TEXT NOT NULL,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL,
+        forgotten_at TEXT
+    );
+    CREATE INDEX facts_by_project ON facts (project);
+    CREATE TABLE old_facts (
+        fact_id    INTEGER NOT NULL,
+        version    INTEGER NOT NULL,
+        project    TEXT,
+        text       TEXT NOT NULL,
+        assistant  TEXT NOT NULL,
+        saved_at   TEXT NOT NULL,
+        PRIMARY KEY (fact_id, version)
+    )
+    """,
+    # When each assistant last started a session with the facts, so `recall doctor` can tell.
+    "CREATE TABLE fact_loads (assistant TEXT PRIMARY KEY, loaded_at TEXT NOT NULL)",
 ]
 
 
@@ -139,6 +166,32 @@ class LogEntry:
     created_at: str
 
 
+@dataclass(frozen=True)
+class Fact:
+    """Something that stays true between tasks. `project` is None if it is true everywhere."""
+
+    id: int
+    project: str | None
+    text: str
+    version: int
+    assistant: str
+    created_at: str
+    updated_at: str
+    forgotten_at: str | None
+
+
+@dataclass(frozen=True)
+class OldFact:
+    """What a fact said before it was replaced."""
+
+    fact_id: int
+    version: int
+    project: str | None
+    text: str
+    assistant: str
+    saved_at: str
+
+
 # The fields an assistant writes. Recall fills in all the others itself.
 ASSISTANT_FIELDS = ("title", "goal", "done", "next", "failed", "how_to_test", "status")
 
@@ -148,6 +201,10 @@ class RecallError(Exception):
 
 
 class TaskNotFound(RecallError):
+    pass
+
+
+class FactNotFound(RecallError):
     pass
 
 
@@ -359,6 +416,105 @@ class Store:
         found = self.db.execute("SELECT 1 FROM paused_projects WHERE project = ?", (project,))
         return found.fetchone() is not None
 
+    def add_fact(self, project: str | None, assistant: str, text: str) -> Fact:
+        """Save a new fact, or return the one that already says exactly this."""
+        text = _fact_text(text)
+        with self._transaction():
+            same = self.db.execute(
+                "SELECT id FROM facts WHERE project IS ? AND text = ? AND forgotten_at IS NULL",
+                (project, text),
+            ).fetchone()
+            if same:
+                return self.get_fact(same["id"])
+            saved = now()
+            cursor = self.db.execute(
+                "INSERT INTO facts (project, text, assistant, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (project, text, assistant, saved, saved),
+            )
+            return self.get_fact(cursor.lastrowid)
+
+    def replace_fact(self, fact_id: int, project: str | None, assistant: str, text: str) -> Fact:
+        """Change what a fact says, and keep what it said before.
+
+        Unlike a task, this asks for no version. If both assistants change a fact at the same
+        moment, the last one wins and the other text is still in `old_facts`.
+        """
+        text = _fact_text(text)
+        with self._transaction():
+            self._current_fact(fact_id)
+            self.db.execute(
+                "INSERT INTO old_facts "
+                "SELECT id, version, project, text, assistant, updated_at FROM facts WHERE id = ?",
+                (fact_id,),
+            )
+            self.db.execute(
+                "UPDATE facts SET project = ?, text = ?, assistant = ?, updated_at = ?, "
+                "version = version + 1 WHERE id = ?",
+                (project, text, assistant, now(), fact_id),
+            )
+            return self.get_fact(fact_id)
+
+    def forget_fact(self, fact_id: int) -> Fact:
+        """Stop using a fact. The row stays, so a mistake can be looked up."""
+        with self._transaction():
+            fact = self._current_fact(fact_id)
+            self.db.execute("UPDATE facts SET forgotten_at = ? WHERE id = ?", (now(), fact_id))
+        return fact
+
+    def delete_fact(self, fact_id: int) -> None:
+        """Delete a fact and everything it said before."""
+        with self._transaction():
+            if self.db.execute("DELETE FROM facts WHERE id = ?", (fact_id,)).rowcount == 0:
+                raise FactNotFound(f"There is no fact {fact_id}.")
+            self.db.execute("DELETE FROM old_facts WHERE fact_id = ?", (fact_id,))
+
+    def get_fact(self, fact_id: int) -> Fact:
+        row = self.db.execute("SELECT * FROM facts WHERE id = ?", (fact_id,)).fetchone()
+        if row is None:
+            raise FactNotFound(f"There is no fact {fact_id}.")
+        return Fact(**dict(row))
+
+    def list_facts(self, project: str) -> list[Fact]:
+        """What is true in a project: its own facts first, then the ones true everywhere."""
+        rows = self.db.execute(
+            """
+            SELECT * FROM facts
+            WHERE (project = ? OR project IS NULL) AND forgotten_at IS NULL
+            ORDER BY project IS NULL, updated_at DESC, id DESC
+            """,
+            (project,),
+        )
+        return [Fact(**dict(row)) for row in rows]
+
+    def all_facts(self) -> list[Fact]:
+        """Every fact of every project, with the forgotten ones."""
+        rows = self.db.execute("SELECT * FROM facts ORDER BY project, id")
+        return [Fact(**dict(row)) for row in rows]
+
+    def old_facts(self, fact_id: int) -> list[OldFact]:
+        """What a fact said before, newest first."""
+        rows = self.db.execute(
+            "SELECT * FROM old_facts WHERE fact_id = ? ORDER BY version DESC", (fact_id,)
+        )
+        return [OldFact(**dict(row)) for row in rows]
+
+    def note_facts_loaded(self, assistant: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO fact_loads VALUES (?, ?)", (assistant, now()))
+
+    def facts_loaded(self, assistant: str) -> str | None:
+        """When an assistant last started a session with the facts, in any project."""
+        found = self.db.execute(
+            "SELECT loaded_at FROM fact_loads WHERE assistant = ?", (assistant,)
+        ).fetchone()
+        return found["loaded_at"] if found else None
+
+    def _current_fact(self, fact_id: int) -> Fact:
+        fact = self.get_fact(fact_id)
+        if fact.forgotten_at:
+            raise RecallError(f"Fact {fact_id} was forgotten. Save it as a new fact instead.")
+        return fact
+
     def _delete_old_log(self) -> None:
         """Runs whenever Recall is used, so nothing has to be scheduled."""
         limit = (now(days_ago=LOG_DAYS),)
@@ -391,6 +547,19 @@ def _checked(values: dict[str, str]) -> dict[str, str]:
     if values.get("status", "active") not in STATUSES:
         raise RecallError(f"Status must be one of: {', '.join(STATUSES)}.")
     return {name: mask(value) for name, value in values.items()}
+
+
+def _fact_text(text: str) -> str:
+    """One line with no secrets, short enough that a whole list of facts stays cheap to load."""
+    text = mask(" ".join(text.split()))
+    if not text:
+        raise RecallError("A fact needs some text.")
+    if len(text) > MAX_FACT_TEXT:
+        raise RecallError(
+            f"This fact has {len(text)} characters and the limit is {MAX_FACT_TEXT}. "
+            "Shorten it, or split it into separate facts."
+        )
+    return text
 
 
 def _create_private_file(path: Path) -> None:

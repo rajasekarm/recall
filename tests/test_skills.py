@@ -6,15 +6,16 @@ from importlib.resources import files
 import pytest
 
 from recall import server
+from recall.install import SKILLS as NAMES
 
 SKILLS = files("recall") / "skills"
 
 
-def test_both_skills_are_in_the_package():
-    assert {skill.name for skill in SKILLS.iterdir()} == {"recall-resume", "recall-handoff"}
+def test_all_skills_are_in_the_package():
+    assert {skill.name for skill in SKILLS.iterdir()} == set(NAMES)
 
 
-@pytest.mark.parametrize("name", ["recall-resume", "recall-handoff"])
+@pytest.mark.parametrize("name", NAMES)
 def test_skill_is_valid(name):
     text = (SKILLS / name / "SKILL.md").read_text()
     header = re.match(r"---\nname: (.+)\ndescription: (.+)\n---\n", text)
@@ -24,7 +25,7 @@ def test_skill_is_valid(name):
     assert ": " not in header[2], "a colon would break the YAML"
 
 
-@pytest.mark.parametrize("name", ["recall-resume", "recall-handoff"])
+@pytest.mark.parametrize("name", NAMES)
 def test_skill_only_names_things_that_exist(name):
     text = (SKILLS / name / "SKILL.md").read_text()
     source = files("recall").joinpath("server.py").read_text()

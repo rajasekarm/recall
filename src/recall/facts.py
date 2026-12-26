@@ -1,0 +1,143 @@
+"""Facts: what stays true between tasks, such as "this project uses uv, not pip".
+
+This holds what the three fact tools do, the list an assistant gets when a session starts,
+and the text of both.
+"""
+
+import re
+
+from recall import git
+from recall.store import Fact, RecallError, Store
+
+# Every session pays for this list in tokens, so it has a limit. Codex also cuts what a hook
+# prints at about 2,500 tokens, and Claude Code at 10,000 characters.
+MAX_LIST_CHARACTERS = 6_000
+MAX_FOUND = 20
+
+LIST_HEADING = (
+    "Facts from Recall, which the user agreed to save for every session. Follow them, unless "
+    "the user says otherwise now. If one no longer matches the project, tell the user and offer "
+    "to correct it with save_fact."
+)
+# Codex shows the model only the first paragraph of the server's instructions, so the rule for
+# saving has to be here too.
+HOW_TO_SAVE = (
+    "When the user wants something remembered for later sessions, call Recall's save_fact. If "
+    "you think something is worth remembering, ask first."
+)
+HERE, EVERYWHERE = "In this project:", "In every project:"
+
+
+def save(
+    store: Store,
+    assistant: str,
+    folder: str,
+    text: str,
+    everywhere: bool | None = None,
+    fact_id: int | None = None,
+) -> str:
+    """Save a new fact, or replace the text of the one with `fact_id`."""
+    here = git.locate(folder).project
+    if fact_id is None:
+        project = None if everywhere else here
+        related = _matches(store.list_facts(here), text)
+        fact = store.add_fact(project, assistant, text)
+        answer = [f"Saved fact {fact.id}, {_scope(fact)}: {fact.text}"]
+        related = [other for other in related if other.id != fact.id][:3]
+        if related:
+            answer.append(
+                "\nThese facts are about similar things. If one of them is no longer true, tell "
+                "the user and offer to forget it:"
+            )
+            answer += map(line, related)
+        return "\n".join(answer)
+
+    old = _visible(store, fact_id, here)
+    # Unless told otherwise, a fact stays true in the same places as before.
+    project = old.project if everywhere is None else None if everywhere else here
+    fact = store.replace_fact(fact_id, project, assistant, text)
+    return f"Changed fact {fact.id}, {_scope(fact)}: {fact.text}\nIt used to say: {old.text}"
+
+
+def search(store: Store, folder: str, words: str = "") -> str:
+    """The facts that share a word with `words`, best match first. No words means all."""
+    facts = store.list_facts(git.locate(folder).project)
+    if not facts:
+        return "Recall has no facts for this project."
+    found = _matches(facts, words) if words.strip() else facts
+    if not found:
+        return f"None of the {len(facts)} facts match. Leave out the words to see them all."
+    lines = [f"{line(fact)} ({_scope(fact)})" for fact in found[:MAX_FOUND]]
+    if len(found) > MAX_FOUND:
+        lines.append(f"and {len(found) - MAX_FOUND} more. Search for words to find them.")
+    return "\n".join(lines)
+
+
+def forget(store: Store, folder: str, fact_id: int) -> str:
+    _visible(store, fact_id, git.locate(folder).project)
+    fact = store.forget_fact(fact_id)
+    return f"Forgot fact {fact.id}: {fact.text}"
+
+
+def session_list(store: Store, folder: str) -> str:
+    """The facts to start a session with."""
+    facts = store.list_facts(git.locate(folder).project)
+    if not facts:
+        # Say so, or the assistant would call search_facts to be sure.
+        return f"Recall has no facts for this project yet. {HOW_TO_SAVE}"
+    lines: list[str] = []
+    space = MAX_LIST_CHARACTERS
+    heading = None
+    for shown, fact in enumerate(facts):
+        entry = line(fact)
+        space -= len(entry) + 1
+        if space < 0:
+            lines.append(f"\n{len(facts) - shown} more did not fit. Find them with search_facts.")
+            break
+        wanted = HERE if fact.project else EVERYWHERE
+        if wanted != heading:
+            heading = wanted
+            lines.append(f"\n{heading}")
+        lines.append(entry)
+    return "\n".join([f"{LIST_HEADING} {HOW_TO_SAVE}", *lines])
+
+
+def line(fact: Fact) -> str:
+    return f"- Fact {fact.id}: {fact.text}"
+
+
+def _scope(fact: Fact) -> str:
+    return "in this project" if fact.project else "in every project"
+
+
+def _visible(store: Store, fact_id: int, project: str) -> Fact:
+    """A fact of another project may not be read or changed from here."""
+    fact = store.get_fact(fact_id)
+    if fact.project not in (None, project):
+        raise RecallError(f"Fact {fact_id} belongs to another project.")
+    return fact
+
+
+def _matches(facts: list[Fact], words: str) -> list[Fact]:
+    """Facts that share the most words first.
+
+    A project has tens of facts, not thousands, so comparing them all takes no time and
+    needs no search index.
+    """
+    wanted = _words(words)
+    scored = [(len(wanted & _words(fact.text)), fact) for fact in facts]
+    # sorted() keeps the order of equal scores, so the project's own facts stay in front.
+    scored.sort(key=lambda pair: -pair[0])
+    return [fact for score, fact in scored if score]
+
+
+# Words that say nothing about the subject, so sharing one does not make two facts similar.
+_COMMON = set(
+    "a all always an and any are as at be before by do does for from has have if in into is it "
+    "its never no not of on only or project run should so that the their them then this to use "
+    "used user uses using when which with without you your".split()
+)
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.casefold())) - _COMMON

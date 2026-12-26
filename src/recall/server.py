@@ -15,13 +15,14 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from recall import __version__, handoff
+from recall import __version__, facts, handoff
 from recall.store import RecallError, StaleTask, Store
 
 # Codex may only look at the first 512 characters, so the essentials come first.
 INSTRUCTIONS = """\
 Recall keeps a record of where a coding task stands, so Claude Code and Codex can continue \
-each other's work. A session can stop without warning, so save during the work, not at the end.
+each other's work, and facts that stay true between tasks. A session can stop without warning, \
+so save during the work, not at the end.
 
 - To continue earlier work, call resume_task first, then check its notes against the code.
 - When you start a task that takes several steps, call save_task with a title and goal.
@@ -32,6 +33,15 @@ Each update needs the version from your last save. If an update is refused, some
 first: merge the newer record it returns, then try again. Keep each field short, and make "next" \
 exact enough for someone who has not seen this conversation. Do this without asking the user or \
 announcing every save. Do not create records for questions or for changes that take one step.
+
+Facts are different: save one only with the user's yes, because it guides every later session of \
+both assistants.
+- When the user asks you to remember something lasting, call save_fact.
+- When you notice a lasting preference, rule or decision, ask in one line if you should remember \
+it, and call save_fact only after a yes. Do not ask about what the code or its documents say.
+- To correct a fact, call save_fact with its fact_id. Do not save a second one that disagrees.
+- If you were not shown any facts from Recall in this session, call search_facts before you \
+start on a task.
 """
 
 Folder = Annotated[str, Field(description="Full path of the folder you are working in")]
@@ -126,6 +136,66 @@ def build_server(assistant: str) -> MCPServer:
         """
         with _store() as store:
             return handoff.resume(store, assistant, folder, task_id, more_log)
+
+    # Marked as destructive so that Codex asks the user first. Claude Code asks because of a
+    # rule that the installer adds.
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(
+            title="Remember a fact", destructive_hint=True, open_world_hint=False
+        ),
+    )
+    def save_fact(
+        folder: Folder,
+        text: Annotated[
+            str,
+            Field(description="One fact in one or two sentences, clear without this conversation"),
+        ],
+        everywhere: Annotated[
+            bool | None,
+            Field(description="True only if it holds in all the user's projects, not just this"),
+        ] = None,
+        fact_id: Annotated[
+            int | None, Field(description="The fact this replaces. Leave out for a new one")
+        ] = None,
+    ) -> str:
+        """Remember something lasting for every later session of Claude Code and Codex.
+
+        Only call this when the user asked you to remember it, or said yes when you offered.
+        For preferences, rules and decisions, not for the progress of a task. Do not put
+        passwords or keys in it.
+        """
+        with _store() as store:
+            return facts.save(store, assistant, folder, text, everywhere, fact_id)
+
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(
+            title="Search facts", read_only_hint=True, open_world_hint=False
+        ),
+    )
+    def search_facts(
+        folder: Folder,
+        words: Annotated[
+            str, Field(description="Words the fact may contain. Leave out to list all facts")
+        ] = "",
+    ) -> str:
+        """Find saved facts about this project and about the user's preferences everywhere."""
+        with _store() as store:
+            return facts.search(store, folder, words)
+
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(
+            title="Forget a fact", destructive_hint=True, open_world_hint=False
+        ),
+    )
+    def forget_fact(
+        folder: Folder, fact_id: Annotated[int, Field(description="The fact to forget")]
+    ) -> str:
+        """Stop using a fact that is no longer true. Only call this when the user agreed."""
+        with _store() as store:
+            return facts.forget(store, folder, fact_id)
 
     return server
 

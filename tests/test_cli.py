@@ -96,3 +96,24 @@ def test_checks(store, task, capsys):
     assert lines[1].endswith(
         "task 1, wrong (written by Codex, checked by Claude Code): No callback route"
     )
+
+
+def test_facts(repo, store, monkeypatch, capsys):
+    monkeypatch.chdir(repo.path)
+    main(["facts"])
+    assert "No facts yet" in capsys.readouterr().out
+
+    store.add_fact(str(repo.path), "claude-code", "Uses pip")
+    store.replace_fact(1, str(repo.path), "codex", "Uses uv")
+    store.add_fact("/code/blog", "codex", "Uses npm")
+    store.forget_fact(2)
+    main(["facts"])
+    assert capsys.readouterr().out == f"{repo.path}\n- Fact 1: Uses uv\n"
+    main(["facts", "--all"])
+    assert "/code/blog\n- Fact 2: Uses npm (forgotten)" in capsys.readouterr().out
+
+    main(["fact", "1"])
+    assert "Before, by Claude Code just now: Uses pip" in capsys.readouterr().out
+    main(["fact", "1", "--delete"])
+    assert main(["fact", "1"]) == 1
+    assert "There is no fact 1." in capsys.readouterr().err

@@ -24,6 +24,7 @@ def no_start(monkeypatch):
 
 def log_something(assistant):
     with Store() as store:
+        store.note_facts_loaded(assistant)
         store.add_log(Location("/shop", "/shop", None), assistant, "s", "prompt", "hello")
 
 
@@ -35,24 +36,36 @@ def test_everything_works(installed, capsys):
     output = capsys.readouterr().out
     assert output.count("the tools start and answer") == 2
     assert output.count("the hooks are in place") == 2
-    assert output.count("both skills are in place") == 2
+    assert output.count("the skills are in place") == 2
     assert output.count("last logged just now") == 2
+    assert output.count("facts last loaded just now") == 2
 
 
 def test_untrusted_codex_hooks_get_a_hint(installed, no_start):
     log_something("claude-code")
     results = doctor.examine()
     assert not results.broken
-    [hint] = [line for line in results.lines if line.startswith("  check")]
-    assert "type /hooks in Codex" in hint
+    hints = [line for line in results.lines if line.startswith("  check")]
+    assert len(hints) == 2
+    assert all("type /hooks in Codex" in hint for hint in hints)
+
+
+def test_untrusted_new_hook_is_noticed_while_the_log_works(installed, no_start):
+    """What happens in Codex after an update that adds a hook to ones already trusted."""
+    log_something("codex")
+    with Store() as store:
+        store.db.execute("DELETE FROM fact_loads")
+    lines = doctor.examine().lines
+    assert "  ok       last logged just now" in lines
+    assert any("facts were never loaded" in line and "/hooks" in line for line in lines)
 
 
 def test_nothing_is_connected(home, no_start, capsys):
     assert main(["doctor"]) == 1
     output = capsys.readouterr().out
     assert output.count("the tools are not connected") == 2
-    assert "missing hooks: UserPromptSubmit, Stop, StopFailure" in output
-    assert "missing skills: recall-resume, recall-handoff" in output
+    assert "missing hooks: SessionStart, UserPromptSubmit, Stop, StopFailure" in output
+    assert "missing skills: recall-resume, recall-handoff, recall-save" in output
     assert "run: recall install" in output
 
 
