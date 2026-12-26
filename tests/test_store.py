@@ -141,6 +141,24 @@ def test_failed_migration_leaves_nothing_half_done(recall_home, monkeypatch):
         assert tables.fetchall() == []
 
 
+def test_snapshot_is_replaced_on_every_save(store):
+    task = store.create_task(LOGIN, "codex", snapshot="{}", title="Login", goal="Sign in")
+    assert task.snapshot == "{}"
+    assert store.update_task(task.id, 1, LOGIN, "codex", snapshot=None).snapshot is None
+
+
+def test_older_database_is_upgraded_and_keeps_its_tasks(recall_home, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(store_module, "MIGRATIONS", store_module.MIGRATIONS[:1])
+        with Store() as store:
+            store.db.execute(
+                "INSERT INTO tasks (project, folder, title, goal, assistant, created_at,"
+                " updated_at) VALUES ('/p', '/p', 'Old task', 'g', 'codex', 't', 't')"
+            )
+    with Store() as store:
+        assert [task.title for task in store.list_tasks()] == ["Old task"]
+
+
 def write_many(barrier, count):
     barrier.wait()
     with Store() as store:
