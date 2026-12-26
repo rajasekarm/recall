@@ -40,4 +40,14 @@ contradicts the code in a way that changes what to do next. Otherwise carry on.
 ## 4. Correct the record, then continue
 
 Call `save_task` with the `task_id` and `version` you were given, and fix whatever was wrong
-or missing. Then do the next step, and keep the record up to date as you work.
+or missing. In this first save, also set `record_check`, so the user can see how reliable
+the records are:
+
+- `correct`: the record matched the code, and you could continue from it.
+- `incomplete`: something you needed was missing or out of date.
+- `wrong`: something it said was not true.
+
+For the last two, say what it was in `check_note`. Judge it honestly, because the user
+improves Recall from these.
+
+Then do the next step, and keep the record up to date as you work.

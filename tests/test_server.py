@@ -166,6 +166,19 @@ async def test_what_an_assistant_is_told(claude):
     assert tools["resume_task"].annotations.read_only_hint
 
 
+async def test_verdict_on_a_record_is_kept(claude, codex):
+    await claude.call("save_task", **LOGIN)
+    check = {"record_check": "wrong", "check_note": "There is no callback route"}
+    await codex.call("save_task", fails=True, task_id=1, version=7, **check)
+    await codex.call("save_task", task_id=1, version=1, **check)
+
+    with Store() as store:
+        [saved] = store.list_checks()
+    assert (saved.task_id, saved.version, saved.verdict) == (1, 1, "wrong")
+    assert (saved.author, saved.checker) == ("claude-code", "codex")
+    assert saved.note == "There is no callback route"
+
+
 async def test_essential_instructions_come_first():
     # Codex may use only the first 512 characters, and Claude Code cuts at 4,096.
     essentials = INSTRUCTIONS[:512]

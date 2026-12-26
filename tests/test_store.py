@@ -112,6 +112,14 @@ def test_delete(store):
         store.delete_task(task.id)
 
 
+def test_deleting_a_task_deletes_its_checks(store):
+    first, second = make_task(store), make_task(store)
+    for task in (first, second):
+        store.add_check(task.id, 1, "codex", "claude-code", "wrong", "The route is missing")
+    store.delete_task(first.id)
+    assert [check.task_id for check in store.list_checks()] == [second.id]
+
+
 def test_only_this_user_can_open_the_file(store, recall_home):
     make_task(store)
     assert stat.S_IMODE(recall_home.stat().st_mode) == 0o700

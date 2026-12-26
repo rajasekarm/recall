@@ -7,6 +7,8 @@ the data safe live here and nowhere else.
 import os
 import sqlite3
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,6 +44,19 @@ MIGRATIONS = [
     """,
     # The state of the project when the task was last saved, as JSON from git.Snapshot.
     "ALTER TABLE tasks ADD COLUMN snapshot TEXT",
+    # What the assistant that resumed a task thought of the record it was given.
+    """
+    CREATE TABLE checks (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id    INTEGER NOT NULL,
+        version    INTEGER NOT NULL,
+        author     TEXT NOT NULL,
+        checker    TEXT NOT NULL,
+        verdict    TEXT NOT NULL CHECK (verdict IN ('correct', 'incomplete', 'wrong')),
+        note       TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    )
+    """,
 ]
 
 
@@ -74,6 +89,20 @@ class Task:
     created_at: str
     updated_at: str
     snapshot: str | None
+
+
+@dataclass(frozen=True)
+class Check:
+    """One verdict on a record. `author` wrote the record and `checker` resumed from it."""
+
+    id: int
+    task_id: int
+    version: int
+    author: str
+    checker: str
+    verdict: str
+    note: str
+    created_at: str
 
 
 # The fields an assistant writes. Recall fills in all the others itself.
@@ -213,8 +242,36 @@ class Store:
         return [_to_task(row) for row in rows]
 
     def delete_task(self, task_id: int) -> None:
-        if self.db.execute("DELETE FROM tasks WHERE id = ?", (task_id,)).rowcount == 0:
-            raise TaskNotFound(f"There is no task {task_id}.")
+        """Delete a task and everything said about it."""
+        with self._transaction():
+            if self.db.execute("DELETE FROM tasks WHERE id = ?", (task_id,)).rowcount == 0:
+                raise TaskNotFound(f"There is no task {task_id}.")
+            self.db.execute("DELETE FROM checks WHERE task_id = ?", (task_id,))
+
+    def add_check(
+        self, task_id: int, version: int, author: str, checker: str, verdict: str, note: str | None
+    ) -> None:
+        self.db.execute(
+            "INSERT INTO checks (task_id, version, author, checker, verdict, note, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (task_id, version, author, checker, verdict, note or "", now()),
+        )
+
+    def list_checks(self) -> list[Check]:
+        """Every verdict, newest first."""
+        rows = self.db.execute("SELECT * FROM checks ORDER BY id DESC")
+        return [Check(**dict(row)) for row in rows]
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """Run several statements as one: either all of them are saved, or none."""
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        self.db.execute("COMMIT")
 
 
 def _to_task(row: sqlite3.Row) -> Task:

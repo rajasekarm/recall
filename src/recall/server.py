@@ -72,6 +72,13 @@ def build_server(assistant: str) -> MCPServer:
             str | None, Field(description="Commands that show whether the work is correct")
         ] = None,
         status: Literal["active", "paused", "done"] | None = None,
+        record_check: Annotated[
+            Literal["correct", "incomplete", "wrong"] | None,
+            Field(description="Only on the first save after resuming: how good the record was"),
+        ] = None,
+        check_note: Annotated[
+            str | None, Field(description="With record_check: what was missing or wrong")
+        ] = None,
     ) -> str:
         """Create or update the record of the current task, so another assistant can continue it.
 
@@ -86,6 +93,8 @@ def build_server(assistant: str) -> MCPServer:
                 folder,
                 task_id,
                 version,
+                record_check,
+                check_note,
                 title=title,
                 goal=goal,
                 done=done,
