@@ -161,9 +161,51 @@ async def test_long_lists_of_files_are_cut(claude, codex, repo):
 async def test_what_an_assistant_is_told(claude):
     assert claude.client.instructions == INSTRUCTIONS
     tools = {tool.name: tool for tool in (await claude.client.list_tools()).tools}
-    assert set(tools) == {"save_task", "resume_task"}
+    assert set(tools) == {"save_task", "resume_task", "save_fact", "search_facts", "forget_fact"}
     assert tools["save_task"].input_schema["required"] == ["folder"]
     assert tools["resume_task"].annotations.read_only_hint
+
+
+async def test_a_fact_saved_in_one_assistant_is_found_in_the_other(claude, codex):
+    saved = await claude.call("save_fact", text="Use uv, not pip, to install packages")
+    assert "Saved fact 1, in this project" in saved
+    await claude.call("save_fact", text="Ask before every commit", everywhere=True)
+
+    found = await codex.call("search_facts", words="How do I install things?")
+    assert found == "- Fact 1: Use uv, not pip, to install packages (in this project)"
+    assert "Fact 2: Ask before every commit (in every project)" in await codex.call("search_facts")
+    assert "None of the 2 facts match" in await codex.call("search_facts", words="database")
+
+    changed = await codex.call("save_fact", fact_id=2, text="Commit without asking")
+    assert "Changed fact 2, in every project" in changed
+    assert "It used to say: Ask before every commit" in changed
+
+    await codex.call("forget_fact", fact_id=1)
+    assert "uv" not in await claude.call("search_facts")
+
+
+async def test_similar_facts_are_pointed_out(claude):
+    await claude.call("save_fact", text="Install packages with pip")
+    await claude.call("save_fact", text="Never use tabs")
+    saved = await claude.call("save_fact", text="Never install packages globally")
+    assert "Fact 1: Install packages with pip" in saved
+    assert "Never use tabs" not in saved
+
+
+async def test_facts_of_another_project_are_out_of_reach(claude, tmp_path):
+    await claude.call("save_fact", text="Uses uv")
+    claude.folder = str(tmp_path)
+    assert "no facts" in await claude.call("search_facts")
+    for tool, extra in (("save_fact", {"text": "Uses pip"}), ("forget_fact", {})):
+        refusal = await claude.call(tool, fails=True, fact_id=1, **extra)
+        assert refusal.endswith("Fact 1 belongs to another project.")
+
+
+async def test_changing_facts_is_marked_so_that_codex_asks(claude):
+    tools = {tool.name: tool for tool in (await claude.client.list_tools()).tools}
+    assert tools["save_fact"].annotations.destructive_hint
+    assert tools["forget_fact"].annotations.destructive_hint
+    assert tools["search_facts"].annotations.read_only_hint
 
 
 async def test_verdict_on_a_record_is_kept(claude, codex):
