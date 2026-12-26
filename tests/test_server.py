@@ -159,12 +159,20 @@ async def test_long_lists_of_files_are_cut(claude, codex, repo):
 
 
 async def test_what_an_assistant_is_told(claude):
-    # Codex may use only the first 512 characters of the instructions.
     assert claude.client.instructions == INSTRUCTIONS
     tools = {tool.name: tool for tool in (await claude.client.list_tools()).tools}
     assert set(tools) == {"save_task", "resume_task"}
     assert tools["save_task"].input_schema["required"] == ["folder"]
     assert tools["resume_task"].annotations.read_only_hint
+
+
+async def test_essential_instructions_come_first():
+    # Codex may use only the first 512 characters, and Claude Code cuts at 4,096.
+    essentials = INSTRUCTIONS[:512]
+    assert "resume_task" in essentials
+    assert "save_task" in essentials
+    assert "after each finished step" in essentials
+    assert len(INSTRUCTIONS) < 4096
 
 
 async def test_real_process_over_stdin_and_stdout(repo, recall_home):
