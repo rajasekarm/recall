@@ -1,7 +1,8 @@
 # Recall
 
 Recall is a memory that Claude Code and Codex share. You can stop a coding task in one and
-continue it in the other, and tell either one a fact that both will know from then on.
+continue it in the other, tell either one a fact that both will know from then on, and ask how
+an earlier task was solved.
 
 ## Installing it
 
@@ -12,8 +13,8 @@ or both, and Git. Then run:
 curl -LsSf https://raw.githubusercontent.com/rajasekarm/recall/main/install.sh | sh
 ```
 
-This installs Recall with its own copy of Python, using [uv](https://docs.astral.sh/uv/). It
-looks for the `claude` and `codex` commands, connects each one it finds, and prints every
+This installs Recall with its own copy of Python, using [uv](https://docs.astral.sh/uv/), and
+downloads a 55 MB search model. Together they take about 250 MB of disk space. It looks for the `claude` and `codex` commands, connects each one it finds, and prints every
 file it changed. Run it again to update Recall, or after you install the other assistant.
 
 Two things are left for you:
@@ -30,7 +31,7 @@ Two things are left for you:
 | --- | --- | --- |
 | Tools | `~/.claude.json` | `~/.codex/config.toml` |
 | Hooks for the work log and facts | `~/.claude/settings.json` | `~/.codex/hooks.json` |
-| Permission to save and resume tasks without asking | `~/.claude/settings.json` | not needed |
+| Permission to save, resume and search without asking | `~/.claude/settings.json` | not needed |
 | Links to the three skills | `~/.claude/skills/` | `~/.agents/skills/` |
 
 It changes only Recall's own entries. Before it changes a hooks or settings file, it keeps a
@@ -65,12 +66,29 @@ Code or `$recall-save` in Codex.
   by search.
 - **A corrected fact keeps its old text**, which `recall fact 3` shows.
 
+## Searching earlier tasks
+
+Every task record stays after the work is done, so both assistants can look up how something was
+solved, and what was tried and did not work. They search by themselves before they start on
+something. You can also ask, such as "how did we fix the database lock?", or run
+`recall search database lock` in the terminal.
+
+- **Nothing to fill in.** Whatever was saved during a task is its history, including tasks from
+  before this feature.
+- **By name and by meaning.** A task with the exact name you ask for, such as `SQLITE_BUSY`, comes
+  first. After it come the ones closest in meaning, even if they use other words.
+- **It runs on your machine.** The search model is
+  [Granite Embedding Small R2](https://huggingface.co/ibm-granite/granite-embedding-small-english-r2)
+  from IBM. It is made for English. If it is missing, search still compares words.
+- **It searches this project** unless you ask for all of them.
+
 ## Seeing what is saved
 
 | Command | What it does |
 | --- | --- |
 | `recall tasks` | Lists the open tasks of this project. Add `--all` or `--done` for more |
 | `recall show 3` | Shows everything saved about task 3 |
+| `recall search <words>` | Finds the five closest tasks in this project. Add `--all` for every project |
 | `recall delete 3` | Deletes task 3 for good |
 | `recall facts` | Lists what both assistants know in this project. Add `--all` for every project and forgotten facts |
 | `recall fact 3` | Shows fact 3 and what it said before. Add `--delete` to delete it for good |
@@ -95,7 +113,8 @@ other programs may use it.
 ## Where your data goes
 
 Your tasks and facts are kept in `~/.recall/recall.db` on this machine. Resuming a task sends
-its record to the company behind that assistant, and starting a session sends the facts.
+its record to the company behind that assistant, starting a session sends the facts, and
+searching sends the tasks it finds. The search model itself sends nothing.
 
 ## Working on Recall
 

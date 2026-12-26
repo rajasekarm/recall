@@ -15,7 +15,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from recall import __version__, facts, handoff
+from recall import __version__, facts, handoff, history
 from recall.store import RecallError, StaleTask, Store
 
 # Codex may only look at the first 512 characters, so the essentials come first.
@@ -28,6 +28,8 @@ so save during the work, not at the end.
 - When you start a task that takes several steps, call save_task with a title and goal.
 - Update it after each finished step, when an approach fails, and when the goal changes.
 - Set status to done when the user's goal is met.
+- Before you start a task or look for the cause of a problem, call search_history to see what was \
+done or tried before.
 
 Each update needs the version from your last save. If an update is refused, someone else saved \
 first: merge the newer record it returns, then try again. Keep each field short, and make "next" \
@@ -70,7 +72,8 @@ def build_server(assistant: str) -> MCPServer:
             Field(description="What the user wants, with any limits they set. Needed to create"),
         ] = None,
         done: Annotated[
-            str | None, Field(description="Everything finished so far, and where it is")
+            str | None,
+            Field(description="Everything finished so far, where it is, and why it was done so"),
         ] = None,
         next: Annotated[
             str | None, Field(description="The very next step, exact enough to start on")
@@ -136,6 +139,30 @@ def build_server(assistant: str) -> MCPServer:
         """
         with _store() as store:
             return handoff.resume(store, assistant, folder, task_id, more_log)
+
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(
+            title="Search earlier tasks", read_only_hint=True, open_world_hint=False
+        ),
+    )
+    def search_history(
+        folder: Folder,
+        query: Annotated[
+            str,
+            Field(description="The problem or subject, with exact names such as an error code"),
+        ],
+        everywhere: Annotated[
+            bool, Field(description="Search all the user's projects, not just this one")
+        ] = False,
+    ) -> str:
+        """Find earlier tasks like this one: how they were solved, and what was tried and failed.
+
+        Use it before you start a task or debug a problem, and when the user asks what was done
+        before. It finds the same meaning in other words.
+        """
+        with _store() as store:
+            return history.search(store, folder, query, everywhere)
 
     # Marked as destructive so that Codex asks the user first. Claude Code asks because of a
     # rule that the installer adds.

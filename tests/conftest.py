@@ -1,3 +1,4 @@
+import hashlib
 import os
 import subprocess
 import sys
@@ -5,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from recall import install
-from recall.store import Store
+from recall import embedding, install
+from recall.store import RecallError, Store
 
 
 @pytest.fixture(autouse=True)
@@ -15,6 +16,47 @@ def recall_home(tmp_path, monkeypatch):
     home = tmp_path / "recall-home"
     monkeypatch.setenv("RECALL_HOME", str(home))
     return home
+
+
+class Fetch:
+    """Stands in for the network, so that no test downloads the model by accident."""
+
+    def __init__(self):
+        self.calls = []
+        self.files = None
+
+    def __call__(self, url, target):
+        self.calls.append(url)
+        if self.files is None:
+            raise RecallError("no network in tests")
+        [content] = [each for name, each in self.files.items() if url.endswith(name)]
+        target.write_bytes(content)
+
+
+@pytest.fixture(autouse=True)
+def fetch(monkeypatch):
+    fetch = Fetch()
+    monkeypatch.setattr(embedding, "_fetch", fetch)
+    embedding.load.cache_clear()
+    yield fetch
+    # A test may have put a stand-in here, which has no cache.
+    getattr(embedding.load, "cache_clear", lambda: None)()
+
+
+@pytest.fixture(scope="session")
+def model_files(tmp_path_factory):
+    """The real model, downloaded once for all tests that need it."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("RECALL_HOME", str(tmp_path_factory.mktemp("model")))
+        embedding.download()
+        return embedding.model_folder()
+
+
+@pytest.fixture
+def real_model(model_files):
+    folder = embedding.model_folder()
+    folder.parent.mkdir(parents=True)
+    folder.symlink_to(model_files)
 
 
 @pytest.fixture
@@ -94,7 +136,7 @@ else:
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch):
+def home(tmp_path, monkeypatch, fetch):
     """A pretend home folder, with stand-ins for claude and codex."""
     home = tmp_path / "home with space"
     programs = home / "bin"
@@ -107,6 +149,9 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(programs))
     monkeypatch.setattr(sys, "argv", [str(programs / "recall"), "install"])
     monkeypatch.setattr(install, "_USUAL_PLACES", ())
+    model = {"model": b"weights"}
+    monkeypatch.setattr(embedding, "_FILES", {"model": hashlib.sha256(b"weights").hexdigest()})
+    fetch.files = model
     for name in ("RECALL_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
         monkeypatch.delenv(name, raising=False)
     return home

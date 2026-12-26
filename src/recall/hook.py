@@ -8,7 +8,7 @@ import json
 import traceback
 from pathlib import Path
 
-from recall import facts, git
+from recall import facts, git, history
 from recall.store import Store, default_path, now
 
 MAX_ERROR_LOG_BYTES = 100_000
@@ -42,7 +42,8 @@ def _load_facts(assistant: str, folder: str) -> str:
     with Store() as store:
         found = facts.session_list(store, folder)
         store.note_facts_loaded(assistant)
-    return found
+        note = history.session_note(store, folder)
+    return f"{found}\n\n{note}" if note else found
 
 
 def _read(event: dict) -> tuple[str, str]:

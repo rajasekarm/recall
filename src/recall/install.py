@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from importlib.resources import as_file, files
 from pathlib import Path
 
+from recall import embedding
 from recall.store import RecallError, default_path, now
 
 SERVER = "recall"
@@ -23,7 +24,12 @@ SKILLS = ("recall-resume", "recall-handoff", "recall-save")
 # In Claude Code, "ask" wins over every "allow", and it also asks in auto mode. A fact guides
 # all later sessions, so changing one always takes your yes.
 TOOL_PERMISSIONS = {
-    "allow": ("mcp__recall__save_task", "mcp__recall__resume_task", "mcp__recall__search_facts"),
+    "allow": (
+        "mcp__recall__save_task",
+        "mcp__recall__resume_task",
+        "mcp__recall__search_history",
+        "mcp__recall__search_facts",
+    ),
     "ask": ("mcp__recall__save_fact", "mcp__recall__forget_fact"),
 }
 HOOK_TIMEOUT_SECONDS = 10
@@ -117,7 +123,24 @@ def install() -> Report:
         _link_skills(assistant, skills, report)
         if len(report.lines) == before:
             report.lines.append("  already up to date")
+    _download_model(report)
     return report
+
+
+def _download_model(report: Report) -> None:
+    """Get the model for searching by meaning. Everything else works without it."""
+    report.lines.append("Search:")
+    if not embedding.model_folder().is_dir():
+        print("Downloading the search model (55 MB)...", file=sys.stderr, flush=True)
+    try:
+        downloaded = embedding.download()
+    except (RecallError, OSError) as error:
+        report.problem(f"{error}. Until you install again, search only compares words")
+        return
+    if downloaded:
+        report.did("downloaded the model", embedding.model_folder())
+    else:
+        report.lines.append("  already up to date")
 
 
 def uninstall() -> Report:
@@ -135,7 +158,8 @@ def uninstall() -> Report:
                 report.did("removed the skill", link)
         if len(report.lines) == before:
             report.lines.append("  nothing to remove")
-    shutil.rmtree(_home() / "skills", ignore_errors=True)
+    for name in ("skills", "models"):
+        shutil.rmtree(_home() / name, ignore_errors=True)
     return report
 
 
