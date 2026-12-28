@@ -10,7 +10,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import ElicitResult
 
 from recall import howtos
-from recall.server import INSTRUCTIONS, build_server
+from recall.server import INSTRUCTIONS, build_server, instructions
 from recall.store import Store
 
 pytestmark = pytest.mark.anyio
@@ -214,7 +214,7 @@ async def test_long_lists_of_files_are_cut(claude, codex, repo):
 
 
 async def test_what_an_assistant_is_told(claude):
-    assert claude.client.instructions == INSTRUCTIONS
+    assert claude.client.instructions == instructions("claude-code")
     tools = {tool.name: tool for tool in (await claude.client.list_tools()).tools}
     assert set(tools) == {
         "save_task",
@@ -479,7 +479,8 @@ async def test_essential_instructions_come_first():
     assert "resume_task" in essentials
     assert "save_task" in essentials
     assert "after each finished step" in essentials
-    assert len(INSTRUCTIONS) < 4096
+    for assistant in ("claude-code", "codex"):
+        assert len(instructions(assistant)) < 4096
 
 
 async def test_real_process_over_stdin_and_stdout(repo, recall_home):
@@ -523,7 +524,7 @@ NEW = {"result": "Released 1.2, and `make status` shows it", **RELEASE}
 
 async def test_a_howto_saved_in_one_assistant_is_used_in_the_other(claude, codex, user):
     saved = await claude.call("save_howto", **NEW)
-    assert saved == "Saved how-to 1, in this project: Release a new version"
+    assert saved.startswith("Saved how-to 1, in this project: Release a new version\n")
 
     found = await codex.call("find_howtos", howto_id=1)
     assert "not to be run without asking" in found
@@ -575,12 +576,25 @@ async def test_pressing_enter_changes_nothing(codex, user):
     assert user.questions[1].message.endswith("\n\nEnd of the question.")
 
 
-async def test_the_result_comes_before_the_question(claude):
-    """The order is in every text that may be the only one a model has read so far."""
-    tools = {tool.name: tool for tool in (await claude.client.list_tools()).tools}
-    texts = (tools["save_howto"].description, INSTRUCTIONS, howtos.HOW_TO_SAVE, howtos.OFFER)
-    for text in texts:
-        assert "your result" in " ".join(text.split())
+async def test_the_result_comes_before_the_question(claude, codex):
+    """The rule is in every text that may be the only one a model has read so far."""
+    for assistant, each in (("claude-code", claude), ("codex", codex)):
+        tools = {tool.name: tool for tool in (await each.client.list_tools()).tools}
+        for text in (
+            tools["save_howto"].description,
+            each.client.instructions,
+            howtos.how_to_save(assistant),
+            howtos.offer(assistant),
+        ):
+            # Claude Code offers in its result. Codex asks after it, in the same turn.
+            assert ("End your full result with one line" in text) == (each is claude)
+            assert ("in the same turn" in text) == (each is codex)
+
+
+async def test_claude_code_is_told_to_finish_its_result(claude, codex):
+    """When the user asked for the how-to along with the work, the question comes first."""
+    assert "not written your full result" in await claude.call("save_howto", **NEW)
+    assert "full result" not in await codex.call("save_howto", **{**NEW, "name": "Other"})
 
 
 async def test_the_result_is_part_of_the_question(claude, codex, user):
@@ -654,7 +668,7 @@ async def test_a_finished_task_is_the_moment_to_offer_a_howto(claude):
     updated = await claude.call("save_task", task_id=1, version=1, done="Half")
     finished = await claude.call("save_task", task_id=1, version=2, status="done")
     assert "save_howto" not in created + updated
-    assert "call save_howto with the steps that worked" in finished
+    assert "save_howto with the steps that worked" in finished
 
 
 async def test_a_task_goes_back_without_a_question(claude, codex, user, tmp_path):

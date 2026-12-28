@@ -53,7 +53,7 @@ def _load_memory(assistant: str, folder: str) -> str:
     This also runs after a long conversation was summarized, when all of this may be lost.
     """
     with Store() as store:
-        steps = howtos.session_list(store, folder)
+        steps = howtos.session_list(store, assistant, folder)
         found = facts.session_list(store, folder)
         store.note_facts_loaded(assistant)
         note = history.session_note(store, folder)

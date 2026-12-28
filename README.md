@@ -210,7 +210,8 @@ something. You can also ask, such as "how did we fix the database lock?", or run
 A how-to is the steps of work that comes back, such as a release or adding one more payment
 provider. Say "remember how we did this" after some work, or run `/recall-howto` in Claude Code or
 `$recall-howto` in Codex. When a task is finished, Recall also reminds the assistant to offer one if
-the steps will be repeated.
+the steps will be repeated. Claude Code offers it in the last line of its result, and saves it once
+you say yes. Codex asks right after its result.
 
 - **Each one has** a name, when to use it, the steps, how to check that it worked, the pitfalls,
   and the evidence that it worked before.

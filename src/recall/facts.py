@@ -71,12 +71,18 @@ def save(
     text, evidence = fact_text(text), fact_evidence(evidence)
     current = store.list_facts(here)
     # Saving exactly the same again only renews its evidence.
-    if not any((fact.project, fact.text) == (project, text) for fact in current):
+    known = any((fact.project, fact.text) == (project, text) for fact in current)
+    if not known:
         close = close_to(store, current, text)
         if any(fact.id not in compared_with for fact in close):
             return _compare(text, project, close)
 
     fact = store.add_fact(project, assistant, text, evidence)
+    if known:
+        return (
+            f"Nothing new: this was remembered already, as {line(fact, _scope(fact))[2:]}\n"
+            "Tell the user in one line that you knew this already, not that you saved it."
+        )
     answer = [
         f"Saved fact {fact.id}, {_scope(fact)}: {fact.text}",
         _evidence(fact),
