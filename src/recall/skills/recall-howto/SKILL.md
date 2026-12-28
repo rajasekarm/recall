@@ -37,7 +37,8 @@ wrong step does real harm. Save only what you saw working.
    - `everywhere`: only if it works in all the user's projects.
 4. If this follows finished work, save the task as done and write your result to the user first.
    They cannot judge steps before they know whether those worked.
-5. Call `save_howto` last, in the same turn. This shows the user the steps and asks them to approve, so do not ask
+5. Call `save_howto` last, in the same turn. Put what you finished and what the check showed in
+   `result`, because the user sees that with the question. This shows the user the steps and asks them to approve, so do not ask
    separately. Never put passwords or keys in it, only where they are kept.
 
 ## Change or forget one

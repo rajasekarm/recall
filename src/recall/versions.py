@@ -47,15 +47,20 @@ def undo(store: Store, folder: str, task_id: int, version: int, back_to: int) ->
             "changed, and make sure that the user still wants to go back."
         ) from stale
     answer = [what_changed(old, new, back_to)]
-    if lost := _lines_only_in(old.failed, new.failed):
-        answer.append(
-            "This also took back notes on what was tried and failed. If one of them is still "
-            "true, add it again with save_task:\n" + "\n".join(lost)
-        )
     answer.append(
         f"To undo this, go back to version {version}. Use task_id {task_id} and version "
-        f"{new.version} for the next update. Tell the user in one line what came back."
+        f"{new.version} for the next update."
     )
+    tell = "Tell the user what came back."
+    if lost := _lines_only_in(old.failed, new.failed):
+        tell = (
+            "Tell the user two things. First, what came back. Second, that the undo also took "
+            "these notes on failed attempts out of the record:\n"
+            + "\n".join(lost)
+            + "\nAsk if they are "
+            "still true, and if so, add them again with save_task."
+        )
+    answer.append(tell)
     return clean("\n\n".join(answer))
 
 

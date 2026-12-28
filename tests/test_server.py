@@ -388,6 +388,24 @@ async def test_a_fact_that_stopped_being_true_becomes_history(claude, codex, use
     assert "is history, because it stopped being true" in refusal
 
 
+async def test_correcting_an_end_date_shows_both_dates(codex, user):
+    await codex.call("save_fact", text="Use tabs", evidence=SAID)
+    await codex.call("end_fact", fact_id=1, evidence=SAID)
+    await codex.call("end_fact", fact_id=1, true_until="2025", evidence=SAID)
+    await codex.call("end_fact", fact_id=1, true_until="2025-06", evidence="The commit")
+    await codex.call("end_fact", fact_id=1, new_text="Use spaces", evidence=SAID)
+    first, unknown, dated, replaced = (question.message for question in user.questions)
+    assert first.startswith("Keep this only as history")
+    assert "True until: 2025\nIt now says: not known\n" in unknown
+    assert dated == (
+        "Correct what is remembered about this fact? It is history already.\n\n"
+        "Fact 1, in this project: Use tabs\n"
+        "True until: 2025-06\nIt now says: 2025\nEvidence: The commit"
+    )
+    assert "It now says" not in replaced
+    assert "True now, in this project: Use spaces" in replaced
+
+
 async def test_nobody_is_asked_about_an_end_that_cannot_work(codex, user):
     await codex.call("save_fact", text="Use tabs", evidence=SAID)
     for wrong, reason in (
@@ -477,10 +495,11 @@ RELEASE = {
     "pitfalls": "Pushing before the tests pass breaks the site",
     "evidence": "Released 1.2 this way in task 4",
 }
+NEW = {"result": "Released 1.2, and `make status` shows it", **RELEASE}
 
 
 async def test_a_howto_saved_in_one_assistant_is_used_in_the_other(claude, codex, user):
-    saved = await claude.call("save_howto", **RELEASE)
+    saved = await claude.call("save_howto", **NEW)
     assert saved == "Saved how-to 1, in this project: Release a new version"
 
     found = await codex.call("find_howtos", howto_id=1)
@@ -511,7 +530,7 @@ async def test_a_howto_saved_in_one_assistant_is_used_in_the_other(claude, codex
 
 
 async def test_codex_users_see_the_whole_howto_before_it_is_saved(codex, user):
-    await codex.call("save_howto", **RELEASE)
+    await codex.call("save_howto", **NEW)
     [question] = user.questions
     # Codex shows only the start of a question that is taller than the window.
     assert question.message.startswith('If you cannot see the last line, "End of the question."')
@@ -523,7 +542,7 @@ async def test_codex_users_see_the_whole_howto_before_it_is_saved(codex, user):
 
 async def test_pressing_enter_changes_nothing(codex, user):
     """Codex selects the first answer, and may not show all of the question."""
-    await codex.call("save_howto", **RELEASE)
+    await codex.call("save_howto", **NEW)
     await codex.call("save_fact", text="Use tabs", evidence=SAID)
     long = {"text": "x " * 200, "evidence": SAID}
     await codex.call("change_fact", fact_id=1, **long)
@@ -541,8 +560,21 @@ async def test_the_result_comes_before_the_question(claude):
         assert "your result" in " ".join(text.split())
 
 
+async def test_the_result_is_part_of_the_question(claude, codex, user):
+    """Claude Code asks before it writes its result, and shows what the tool was given."""
+    tools = {tool.name: tool for tool in (await claude.client.list_tools()).tools}
+    schema = tools["save_howto"].input_schema
+    assert list(schema["properties"])[:2] == ["folder", "result"]
+    assert "result" in schema["required"]
+    await claude.call("save_howto", fails=True, **{**NEW, "result": ""})
+
+    await codex.call("save_howto", **NEW)
+    assert "Finished: Released 1.2, and `make status` shows it" in user.questions[0].message
+    assert "Finished" not in await codex.call("find_howtos", howto_id=1), "it is not saved"
+
+
 async def test_a_short_question_is_only_the_question(codex, user):
-    await codex.call("save_howto", **RELEASE)
+    await codex.call("save_howto", **NEW)
     await codex.call("forget_howto", howto_id=1)
     assert user.questions[-1].message.startswith("Forget this")
     assert "End of the question" not in user.questions[-1].message
@@ -550,11 +582,11 @@ async def test_a_short_question_is_only_the_question(codex, user):
 
 async def test_codex_saves_no_howto_without_a_yes(codex, user):
     user.reply = ElicitResult(action="accept", content={"answer": "No"})
-    assert "Nothing was changed" in await codex.call("save_howto", fails=True, **RELEASE)
+    assert "Nothing was changed" in await codex.call("save_howto", fails=True, **NEW)
     assert "no how-tos" in await codex.call("find_howtos")
 
     user.reply = ElicitResult(action="accept", content={"answer": "Yes"})
-    await codex.call("save_howto", **RELEASE)
+    await codex.call("save_howto", **NEW)
     user.reply = ElicitResult(action="decline")
     await codex.call("change_howto", fails=True, howto_id=1, steps="1. Push", evidence=SAID)
     await codex.call("forget_howto", fails=True, howto_id=1)
@@ -564,14 +596,14 @@ async def test_codex_saves_no_howto_without_a_yes(codex, user):
 
 
 async def test_nobody_is_asked_about_a_howto_that_cannot_be_saved(codex, claude, user):
-    await claude.call("save_howto", **RELEASE)
+    await claude.call("save_howto", **NEW)
     same_name = await codex.call(
-        "save_howto", fails=True, **{**RELEASE, "name": "release a NEW version"}
+        "save_howto", fails=True, **{**NEW, "name": "release a NEW version"}
     )
     assert "How-to 1 is already called 'Release a new version'" in same_name
-    long = {**RELEASE, "name": "Other", "steps": "x" * 4001}
+    long = {**NEW, "name": "Other", "steps": "x" * 4001}
     assert "the limit is 4000" in await codex.call("save_howto", fails=True, **long)
-    empty = {**RELEASE, "name": "Other", "how_to_check": " "}
+    empty = {**NEW, "name": "Other", "how_to_check": " "}
     assert "needs text for: how to check" in await codex.call("save_howto", fails=True, **empty)
     same = {"howto_id": 1, "steps": RELEASE["steps"], "evidence": "It worked again"}
     assert "nothing to change" in await codex.call("change_howto", fails=True, **same)
@@ -579,8 +611,8 @@ async def test_nobody_is_asked_about_a_howto_that_cannot_be_saved(codex, claude,
 
 
 async def test_howtos_of_another_project_are_out_of_reach(claude, tmp_path):
-    await claude.call("save_howto", **RELEASE)
-    await claude.call("save_howto", **{**RELEASE, "name": "Tidy branches"}, everywhere=True)
+    await claude.call("save_howto", **NEW)
+    await claude.call("save_howto", **{**NEW, "name": "Tidy branches"}, everywhere=True)
     claude.folder = str(tmp_path)
     listed = await claude.call("find_howtos")
     assert "Tidy branches" in listed
@@ -615,10 +647,12 @@ async def test_a_task_goes_back_without_a_question(claude, codex, user, tmp_path
 
     answer = await codex.call("undo_task", task_id=1, version=2, back_to=1)
     assert "not the code" in answer
-    assert "add it again with save_task:\nPort 80 is taken" in answer
+    assert "out of the record:\nPort 80 is taken\nAsk if they are still true" in answer
     assert "version 3 for the next update" in answer
     assert user.questions == []
-    assert LOGIN["goal"] in await claude.call("resume_task")
+    notes = await claude.call("resume_task")
+    assert LOGIN["goal"] in notes
+    assert "before you try the same again:\nPort 80 is taken\n\n" in notes
     tools = {tool.name: tool for tool in (await codex.client.list_tools()).tools}
     assert tools["task_versions"].annotations.read_only_hint
     assert not tools["undo_task"].annotations.destructive_hint

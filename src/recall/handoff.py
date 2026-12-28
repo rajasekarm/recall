@@ -48,6 +48,11 @@ WENT_BACK = (
     "call task_versions."
 )
 
+TAKEN_BACK = (
+    "Also tried and failed, but no longer in the record because a save was undone. This may still "
+    "be true, so check it before you try the same again:"
+)
+
 
 def save(
     store: Store,
@@ -120,6 +125,8 @@ def resume(
         parts = [NOTES_LABEL, record(task), _git_report(task, location), log]
         if original := same_notes(task, store.old_tasks(task.id)):
             parts.insert(2, WENT_BACK.format(version=original.version))
+        if lost := failures_taken_back(task, store.old_tasks(task.id)):
+            parts.insert(2, "\n".join([TAKEN_BACK, *lost]))
         if warning := _silent_log_warning(store, task):
             parts.append(warning)
         return clean("\n\n".join(parts))
@@ -176,6 +183,27 @@ def same_notes(task: Task, older: list[OldTask]) -> OldTask | None:
     """
     same = [each for each in older if each.updated_at == task.updated_at]
     return min(same, key=lambda each: each.version, default=None)
+
+
+def failures_taken_back(task: Task, older: list[OldTask]) -> list[str]:
+    """Notes on failed attempts that only an earlier version has, the oldest first.
+
+    A save never removes such a note, so only an undo can have done it. What failed stays useful
+    even if the rest of that save was wrong, and an assistant may forget to add it again.
+    """
+    known = _spaced(task.failed)
+    lost = []
+    for each in sorted(older, key=lambda each: each.version):
+        for line in each.failed.splitlines():
+            if line.strip() and _spaced(line) not in known:
+                lost.append(line)
+                known += _spaced(line)
+    return lost
+
+
+def _spaced(text: str) -> str:
+    """Only the words, with spaces around them, so that "port 80" is not found in "port 8000"."""
+    return f" {' '.join(text.split())} "
 
 
 def _open_tasks_here(store: Store, location: Location) -> list[Task]:

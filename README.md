@@ -74,7 +74,7 @@ earlier version of this task" in either assistant, or run `recall undo 3` in the
 - **Nothing is lost.** Going back is a new version, so you can undo it too. That is why it does not
   ask first, unlike changing a fact.
 - **The whole record goes back**, with its status, its branch and its notes on failed attempts. The
-  assistant is told which of those notes went away, so it can add one that is still true.
+  notes that went away are still shown when the task is resumed, so a dead end is not tried twice.
 - Versions that were replaced before you installed this update cannot be brought back.
 
 ## Remembering facts
@@ -132,7 +132,8 @@ the steps will be repeated.
 
 - **Each one has** a name, when to use it, the steps, how to check that it worked, the pitfalls,
   and the evidence that it worked before.
-- **Saving, changing and forgetting take your yes.** You see the steps first. A wrong fact
+- **Saving, changing and forgetting take your yes.** You see the result of the work and
+  the steps in the question. A wrong fact
   misleads, but a wrong how-to is carried out. Codex cuts a question that is taller than its
   window, so a long one says what its last line must be. There, No is selected
   first, so pressing Enter changes nothing.
