@@ -118,7 +118,8 @@ the steps will be repeated.
   and the evidence that it worked before.
 - **Saving, changing and forgetting take your yes.** You see the steps first. A wrong fact
   misleads, but a wrong how-to is carried out. Codex cuts a question that is taller than its
-  window, so a long one says what its last line must be.
+  window, so a long one says what its last line must be. There, No is selected
+  first, so pressing Enter changes nothing.
 - **New sessions start with the names** and when to use them, up to about 400 tokens. The
   steps are read when the work fits.
 - **Approving a how-to is not approval to run it.** The assistant is told to still ask before a

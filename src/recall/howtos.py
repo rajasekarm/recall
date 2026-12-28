@@ -19,18 +19,16 @@ MAX_FOUND = 20
 MAX_IN_FULL = 2
 # With fewer matches than this, search names the next closest ones.
 FEW_FOUND = 5
-# Codex cuts a question that does not fit in the window, without a sign and without scrolling. So
-# a question that is longer than a small window has room for says how to tell.
-WINDOW_LINES, WINDOW_WIDTH = 12, 76
-LAST_LINE = "End of the how-to."
 
 LIST_HEADING = (
     "How-tos from Recall: steps that worked before, approved by the user. When the work fits one, "
     "read it with Recall's find_howtos and its howto_id before you start, and follow it."
 )
 HOW_TO_SAVE = (
-    "When the user wants you to remember how something is done, call Recall's save_howto with the "
-    "steps that worked."
+    "When the user wants you to remember how something is done, or you finish work of a kind that "
+    "comes back, such as a release, call Recall's save_howto with the steps that worked. Do that "
+    "last: save the task as done and write your result to the user first, then call it in the "
+    "same turn. Skip it for one-off work, which most tasks are."
 )
 # Given with the steps. A how-to is carried out, so an old one can do more harm than an old fact.
 BEFORE_USE = (
@@ -42,11 +40,11 @@ BEFORE_USE = (
 # Given when a task is marked as done, because that is when the steps are known to work.
 OFFER = (
     "Did this work follow steps that the user will repeat, such as a release or adding one more "
-    "of something? Then tell the user the result first, and after that call save_howto with the "
-    "steps that worked, and what failed as pitfalls. The user is asked to approve it, so do not "
-    "ask separately. Skip this if a saved how-to, a script or a document already covers it, and "
-    "for one-off work, which most tasks are. If you followed a how-to and it was not quite "
-    "right, call change_howto."
+    "of something? Then write your result to the user first, and after that, in the same turn, "
+    "call save_howto with the steps that worked, and what failed as pitfalls. The user is asked "
+    "to approve it, so do not ask separately. Skip this if a saved how-to, a script or a document "
+    "already covers it, and for one-off work, which most tasks are. If you followed a how-to and "
+    "it was not quite right, call change_howto."
 )
 
 _LABELS = {
@@ -86,7 +84,7 @@ def save_question(store: Store, folder: str, everywhere: bool, **values: str) ->
     values = howto_values(values)
     store.require_free_name(values["name"], None if everywhere else git.locate(folder).project)
     place = EVERYWHERE if everywhere else HERE
-    return _with_an_end(f"Remember how to do this in later sessions?\n\n{place} {_body(values)}")
+    return f"Remember how to do this in later sessions?\n\n{place} {_body(values)}"
 
 
 def change(
@@ -124,7 +122,7 @@ def change_question(
         before = getattr(old, name)
         if text != before:
             parts.append(f"{_LABELS[name]}:\n{_difference(before, text)}")
-    return _with_an_end("\n\n".join(parts))
+    return "\n\n".join(parts)
 
 
 def forget(store: Store, folder: str, howto_id: int) -> str:
@@ -223,17 +221,6 @@ def _body(values: dict[str, str]) -> str:
             parts.append(f"\n{_LABELS[name]}:\n{values[name]}")
     parts.append(f"\n{_LABELS['evidence']}: {values['evidence']}")
     return "\n".join(parts)
-
-
-def _with_an_end(question: str) -> str:
-    """Nobody should approve steps without knowing that some of them are not shown."""
-    lines = sum(1 + len(each) // WINDOW_WIDTH for each in question.splitlines())
-    if lines <= WINDOW_LINES:
-        return question
-    return (
-        f'If you cannot see the last line, "{LAST_LINE}", make the window taller before you '
-        f"answer.\n\n{question}\n\n{LAST_LINE}"
-    )
 
 
 def _difference(before: str, after: str) -> str:

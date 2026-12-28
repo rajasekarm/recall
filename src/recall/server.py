@@ -52,7 +52,8 @@ start on a task.
 How-tos are the steps of work that will be repeated, such as a release.
 - When the work fits a how-to, read it with find_howtos before you start, and follow it.
 - When the user asks you to remember how something is done, or you finish work that they will \
-repeat, call save_howto. The user is asked to approve it.
+repeat, call save_howto. The user is asked to approve it, and has to know the result by then. So \
+first save the task as done and write your result to the user, then call it in the same turn.
 - If a step failed or was missing, call change_howto after the work is done.
 """
 
@@ -100,9 +101,25 @@ HowtoId = Annotated[int, Field(description="The number of the how-to")]
 
 class Consent(BaseModel):
     """The form that Codex shows. It has to have a field, because Codex can answer an empty
-    form by itself."""
+    form by itself. Codex selects the first answer, so that is the one that changes nothing."""
 
-    answer: Literal["Yes", "No"] = Field(title="Your answer")
+    answer: Literal["No", "Yes"] = Field(title="Your answer")
+
+
+# Codex cuts a question that does not fit in the window, without a sign and without scrolling. So
+# a question that is longer than a small window has room for says how to tell.
+WINDOW_LINES, WINDOW_WIDTH = 8, 76
+LAST_LINE = "End of the question."
+
+
+def _ask(question: str) -> Elicit[Consent]:
+    """Nobody should approve something without knowing that a part of it is not shown."""
+    if sum(1 + len(each) // WINDOW_WIDTH for each in question.splitlines()) > WINDOW_LINES:
+        question = (
+            f'If you cannot see the last line, "{LAST_LINE}", make the window taller before you '
+            f"answer.\n\n{question}\n\n{LAST_LINE}"
+        )
+    return Elicit(question, Consent)
 
 
 def build_server(assistant: str) -> MCPServer:
@@ -125,13 +142,13 @@ def build_server(assistant: str) -> MCPServer:
             return Consent(answer="Yes")
         with _store() as store:
             question = facts.change_question(store, folder, fact_id, text, evidence, everywhere)
-        return Elicit(question, Consent)
+        return _ask(question)
 
     def may_forget(folder: str, fact_id: int) -> Consent | Elicit[Consent]:
         if not asks_itself:
             return Consent(answer="Yes")
         with _store() as store:
-            return Elicit(facts.forget_question(store, folder, fact_id), Consent)
+            return _ask(facts.forget_question(store, folder, fact_id))
 
     def may_save_howto(
         folder: str,
@@ -157,7 +174,7 @@ def build_server(assistant: str) -> MCPServer:
                 evidence=evidence,
                 pitfalls=pitfalls,
             )
-        return Elicit(question, Consent)
+        return _ask(question)
 
     def may_change_howto(
         folder: str,
@@ -185,13 +202,13 @@ def build_server(assistant: str) -> MCPServer:
                 pitfalls=pitfalls,
                 evidence=evidence,
             )
-        return Elicit(question, Consent)
+        return _ask(question)
 
     def may_forget_howto(folder: str, howto_id: int) -> Consent | Elicit[Consent]:
         if not asks_itself:
             return Consent(answer="Yes")
         with _store() as store:
-            return Elicit(howtos.forget_question(store, folder, howto_id), Consent)
+            return _ask(howtos.forget_question(store, folder, howto_id))
 
     server = MCPServer("recall", instructions=INSTRUCTIONS, version=__version__)
 
@@ -434,7 +451,8 @@ def build_server(assistant: str) -> MCPServer:
         """Remember the steps of work that will be repeated, for Claude Code and Codex.
 
         Call this when the user asks you to remember how something is done, or right after work
-        that they will repeat. The user is asked to approve it, so do not ask separately. Not for
+        that they will repeat. The user is asked to approve it, so do not ask separately, but write
+        your result to them first, and save the task as done. Call this last in the turn. Not for
         one-off work, or for steps that a script or document in the project already gives. Do not
         put passwords or keys in it, only where they are kept.
         """
