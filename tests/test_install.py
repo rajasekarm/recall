@@ -60,6 +60,7 @@ def test_both_assistants_are_connected(home):
         ],
         "ask": [
             "mcp__recall__change_fact",
+            "mcp__recall__end_fact",
             "mcp__recall__forget_fact",
             "mcp__recall__save_howto",
             "mcp__recall__change_howto",

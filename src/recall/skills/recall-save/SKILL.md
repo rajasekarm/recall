@@ -1,6 +1,6 @@
 ---
 name: recall-save
-description: Remember a lasting fact in Recall, for every later session of Claude Code and Codex. Use when the user says to remember, always or never do something from now on, or to correct or forget something remembered. Not for the progress of a task.
+description: Remember a lasting fact in Recall, for every later session of Claude Code and Codex. Use when the user says to remember, always or never do something from now on, or to correct, end or forget something remembered. Not for the progress of a task.
 ---
 
 # Remember a fact
@@ -36,15 +36,22 @@ folder you are working in:
 
 - For something new, call `save_fact`. Nothing asks the user to approve it, so if it was your own
   idea, ask them first and wait for a yes.
-- If a saved fact covers the same subject, call `change_fact` with its `fact_id`, so the new text
-  and evidence replace it.
+- If a saved fact covers the same subject, find out which of these it is, and ask if you cannot
+  tell:
+  - It was true, and then something changed: call `end_fact` with its `fact_id`, and give what is
+    true now in `new_text`. That saves the new fact too, so do not call `save_fact`. Say in
+    `true_until` when it changed, only as exactly as the user or the project tells you. "Last
+    month" is a month, not a day. If you do not know, leave it out. It is not the day you were told.
+  - It was wrong or incomplete from the start: call `change_fact`, so the new text and evidence
+    replace it.
 - Set `everywhere` only if the user means all their projects. A preference about how you work
   often is, and anything about this code is not. If you cannot tell, leave it out.
 
-If the user only wants something gone, call `forget_fact` instead.
+If something is no longer true and nothing took its place, call `end_fact` without `new_text`. If
+the user does not want it remembered at all, call `forget_fact`.
 
-The user is asked to approve a change, or forgetting. If they refuse, or could not be asked, do
-not try again, and do not save a second fact instead. Say that nothing was changed.
+The user is asked to approve a change, an end, or forgetting. If they refuse, or could not be
+asked, do not try again, and do not save a second fact instead. Say that nothing was changed.
 
 ## 4. Tell the user
 

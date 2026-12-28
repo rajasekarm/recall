@@ -127,7 +127,7 @@ def start_session(repo, assistant):
 def test_new_session_starts_with_the_facts(repo, entries):
     text = start_session(repo, "codex")
     assert text.startswith("When you start work that will change files, call Recall's save_task")
-    assert "\n\nRecall has no facts for this project yet." in text
+    assert "\n\nRecall has no current facts for this project." in text
     with Store() as store:
         store.add_fact(None, "codex", "Ask before every commit", "The user said so")
         store.add_fact(str(repo.path), "codex", "Use uv, not pip", "The user said so")

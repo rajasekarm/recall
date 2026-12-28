@@ -86,7 +86,7 @@ Code or `$recall-save` in Codex.
 - **Saving is seamless.** When you ask an assistant to remember something, it saves it without a
   prompt and says in one line what it saved. If it is the assistant's own idea, it should ask
   you in the conversation first. That is an instruction it follows, not a lock.
-- **Changing or forgetting a fact takes your yes.** Claude Code asks because of a permission
+- **Changing, ending or forgetting a fact takes your yes.** Claude Code asks because of a permission
   rule. In Codex, Recall asks the question itself, so neither Codex's automatic reviewer nor
   "Always allow" can answer for you. Where Codex cannot show the question, nothing is changed:
   with approvals off, and in `codex exec`.
@@ -99,6 +99,10 @@ Code or `$recall-save` in Codex.
   assistant to add it.
 - **A corrected fact keeps its old text and evidence**, with the dates it was in use.
   `recall fact 3` shows them.
+- **A fact that stops being true becomes history.** Say "we moved from pip to uv last month". The
+  old fact gets the date it was true until, and the new one takes its place, with one yes for both.
+  New sessions no longer start with the old one, and search shows it as "NO LONGER TRUE". The date
+  can be a day, a month, a year or unknown, so nobody has to make one up.
 
 ## Searching earlier tasks
 
@@ -155,8 +159,8 @@ To save how-tos in Claude Code without a prompt, move `mcp__recall__save_howto` 
 | `recall undo 3` | Undoes the last change to that record. Add `--to 2` to go back to version 2 |
 | `recall search <words>` | Finds the five closest tasks in this project. Add `--all` for every project |
 | `recall delete 3` | Deletes task 3 and its earlier versions for good |
-| `recall facts` | Lists what both assistants know in this project. Add `--all` for every project and forgotten facts |
-| `recall fact 3` | Shows fact 3, its evidence, and what it said before. Add `--delete` to delete it for good |
+| `recall facts` | Lists what both assistants know in this project. Add `--all` for every project, and for ended and forgotten facts |
+| `recall fact 3` | Shows fact 3, its evidence, when it ended, and what it said before. Add `--delete` to delete it for good |
 | `recall howtos` | Lists the how-tos you can use in this project. Add `--all` for every project and forgotten ones |
 | `recall howto 3` | Shows how-to 3 and what it said before. Add `--delete` to delete it for good |
 | `recall checks` | Shows how often a resumed record was correct, incomplete or wrong |

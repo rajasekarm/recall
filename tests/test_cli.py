@@ -122,6 +122,13 @@ def test_facts(repo, store, monkeypatch, capsys):
     main(["fact", "1"])
     old = f"  2026-01-05 to {today}, by Claude Code: Uses pip\n    Evidence: The user said so\n"
     assert old in capsys.readouterr().out
+    store.end_fact(1, "codex", "2026-01", "The user said so", "Uses poetry")
+    main(["facts", "--all"])
+    ended = f"- Fact 1, NO LONGER TRUE: Uses uv (saved {today}, true until 2026-01, replaced by"
+    assert ended in capsys.readouterr().out
+    main(["fact", "1"])
+    assert f"  Recall was told that it ended {today}\n" in capsys.readouterr().out
+
     main(["fact", "1", "--delete"])
     assert main(["fact", "1"]) == 1
     assert "There is no fact 1." in capsys.readouterr().err

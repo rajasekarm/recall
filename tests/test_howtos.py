@@ -94,15 +94,20 @@ def test_facts_survive_the_upgrade_and_older_code_still_works(recall_home, monke
         with monkeypatch.context() as patch:
             patch.setattr(store_module, "MIGRATIONS", store_module.MIGRATIONS[:10])
             with Store() as store:
-                store.add_fact(SHOP, "codex", "Uses uv", "The user said so")
-                return store.list_facts(SHOP)
+                store.db.execute(
+                    "INSERT INTO facts (project, text, evidence, assistant, created_at, updated_at)"
+                    " VALUES (?, 'Uses uv', 'Said', 'codex', ?, ?)",
+                    (SHOP, store_module.now(), store_module.now()),
+                )
 
-    before = open_with_older_code()
+    open_with_older_code()
     with Store() as store:
-        assert store.list_facts(SHOP) == before
+        assert [fact.text for fact in store.list_facts(SHOP)] == ["Uses uv"]
         assert store.list_howtos(SHOP) == []
     # A session that was open during the update goes on like this.
-    assert open_with_older_code() == before
+    open_with_older_code()
+    with Store() as store:
+        assert [fact.id for fact in store.list_facts(SHOP)] == [2, 1]
 
 
 def test_search_without_the_model_compares_words(store, add, tmp_path):

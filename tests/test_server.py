@@ -224,6 +224,7 @@ async def test_what_an_assistant_is_told(claude):
         "search_history",
         "save_fact",
         "change_fact",
+        "end_fact",
         "search_facts",
         "forget_fact",
         "save_howto",
@@ -249,7 +250,7 @@ async def test_a_fact_saved_in_one_assistant_is_found_in_the_other(claude, codex
         "  Evidence: The user said so"
     )
     assert "Fact 2: Ask before every commit (in every project," in await codex.call("search_facts")
-    assert "No saved fact clearly fits, out of 2." in await codex.call(
+    assert "No current fact clearly fits, out of 2." in await codex.call(
         "search_facts", words="database"
     )
 
@@ -286,6 +287,7 @@ async def test_facts_of_another_project_are_out_of_reach(claude, tmp_path):
     assert "no facts" in await claude.call("search_facts")
     for tool, extra in (
         ("change_fact", {"text": "Uses pip", "evidence": SAID}),
+        ("end_fact", {"evidence": SAID}),
         ("forget_fact", {}),
     ):
         refusal = await claude.call(tool, fails=True, fact_id=1, **extra)
@@ -324,9 +326,10 @@ async def test_codex_changes_no_fact_without_a_yes(codex, user, reply):
     await codex.call("save_fact", text="Use tabs", evidence=SAID)
     user.reply = reply
     await codex.call("change_fact", fails=True, fact_id=1, text="Use spaces", evidence=SAID)
+    await codex.call("end_fact", fails=True, fact_id=1, evidence=SAID, new_text="Use spaces")
     await codex.call("forget_fact", fails=True, fact_id=1)
 
-    assert len(user.questions) == 2
+    assert len(user.questions) == 3
     with Store() as store:
         assert store.get_fact(1).text == "Use tabs"
         assert not store.get_fact(1).forgotten_at
@@ -351,6 +354,52 @@ async def test_nobody_is_asked_about_a_change_that_cannot_work(codex, user):
     assert len(user.questions) == 1
 
 
+async def test_a_fact_that_stopped_being_true_becomes_history(claude, codex, user):
+    await claude.call("save_fact", text="Install packages with pip", evidence=SAID)
+    move = {"evidence": "The user said: we moved in 2025", "new_text": "Install packages with uv"}
+    ended = await codex.call("end_fact", fact_id=1, true_until="2025", **move)
+    assert "True now, in this project, as fact 2: Install packages with uv" in ended
+
+    [question] = user.questions
+    assert question.message == (
+        "Keep this only as history, because it is no longer true?\n\n"
+        "Fact 1, in this project: Install packages with pip\n"
+        "True until: 2025\nEvidence: The user said: we moved in 2025\n\n"
+        "True now, in this project: Install packages with uv"
+    )
+    history = (
+        "No longer true. These are history, so do not follow them:\n"
+        "- Fact 1, NO LONGER TRUE: Install packages with pip (in this project, "
+        f"saved {TODAY}, true until 2025, replaced by fact 2)\n"
+        "  Evidence: The user said so\n"
+        "  Evidence that it ended: The user said: we moved in 2025"
+    )
+    for words in ("", "packages"):
+        found = await claude.call("search_facts", words=words)
+        assert found.startswith("- Fact 2: Install packages with uv")
+        assert found.endswith(history)
+    old_name = await claude.call("search_facts", words="pip")
+    assert old_name.startswith("No current fact clearly fits, out of 1.")
+    assert history in old_name
+    other = await claude.call("search_facts", words="penguins")
+    assert "Facts that are no longer true: 1, and none clearly fits." in other
+
+    refusal = await claude.call("change_fact", fails=True, fact_id=1, text="Use npm", evidence=SAID)
+    assert "is history, because it stopped being true" in refusal
+
+
+async def test_nobody_is_asked_about_an_end_that_cannot_work(codex, user):
+    await codex.call("save_fact", text="Use tabs", evidence=SAID)
+    for wrong, reason in (
+        ({"true_until": "last month"}, "is not a date"),
+        ({"true_until": "9999-01"}, "is still to come"),
+        ({"new_text": " Use  tabs"}, "says the same"),
+    ):
+        call = {"fact_id": 1, "evidence": SAID, **wrong}
+        assert reason in await codex.call("end_fact", fails=True, **call)
+    assert user.questions == []
+
+
 async def test_each_user_is_asked_once(claude, codex):
     """Claude Code asks because of its own rule, and Codex because Recall sends a question. The
     destructive mark would make Codex ask a second time."""
@@ -359,6 +408,7 @@ async def test_each_user_is_asked_once(claude, codex):
         assert not tools["save_fact"].annotations.destructive_hint
         for name in (
             "change_fact",
+            "end_fact",
             "forget_fact",
             "save_howto",
             "change_howto",

@@ -3,13 +3,14 @@
 import os
 import sqlite3
 import time
+from datetime import date, timedelta
 
 import numpy
 import pytest
 
 from recall import embedding, facts
 from recall import store as store_module
-from recall.store import FactNotFound, Location, RecallError, Store
+from recall.store import FactNotFound, Location, RecallError, Store, end_date
 
 SHOP, BLOG = "/code/shop", "/code/blog"
 SAID = "The user said so"
@@ -110,6 +111,72 @@ def test_forgotten_fact_is_kept_but_never_listed(store):
     assert store.add_fact(SHOP, "codex", "Uses pip", SAID).id != fact.id
 
 
+def test_ended_fact_is_history_and_its_replacement_is_current(store):
+    pip = store.add_fact(None, "codex", "Uses pip", SAID)
+    ended = store.end_fact(pip.id, "claude-code", "2025-11", "uv.lock was added", "Uses uv")
+
+    [current] = store.list_facts(SHOP)
+    assert (current.text, current.project, current.assistant) == ("Uses uv", None, "claude-code")
+    assert (current.id, current.evidence) == (ended.replaced_by, "uv.lock was added")
+    assert store.list_ended_facts(SHOP) == [ended]
+    assert (ended.text, ended.evidence, ended.true_until) == ("Uses pip", SAID, "2025-11")
+    assert ended.ended_at > "2026", "when Recall was told is not when it stopped"
+    # If it becomes true again, it is a new fact, and the history stays.
+    assert store.add_fact(None, "codex", "Uses pip", SAID).id != pip.id
+    assert store.list_ended_facts(SHOP) == [ended]
+
+
+def test_ending_again_corrects_the_end(store):
+    fact = store.add_fact(SHOP, "codex", "Uses pip", SAID)
+    store.end_fact(fact.id, "codex", "2025-11-03", SAID)
+    kept = store.end_fact(fact.id, "codex", "", SAID, "Uses uv")
+    assert (kept.true_until, kept.replaced_by) == ("2025-11-03", 2)
+    corrected = store.end_fact(fact.id, "codex", "2025", "The user said: some time in 2025")
+    assert (corrected.true_until, corrected.replaced_by) == ("2025", 2)
+    with pytest.raises(RecallError, match="Fact 2 already took the place of fact 1"):
+        store.end_fact(fact.id, "codex", "2025", SAID, "Uses poetry")
+    store.delete_fact(2)
+    assert store.get_fact(fact.id).replaced_by is None
+
+
+def test_ending_can_point_to_a_fact_that_was_saved_before(store):
+    pip = store.add_fact(SHOP, "codex", "Uses pip", SAID)
+    uv = store.add_fact(SHOP, "codex", "Uses uv", "uv.lock is in the project")
+    assert store.end_fact(pip.id, "codex", "", SAID, "Uses uv").replaced_by == uv.id
+    assert store.list_facts(SHOP) == [uv]
+
+
+def test_forgetting_an_ended_fact_takes_it_out_of_the_history(store):
+    fact = store.add_fact(SHOP, "codex", "Uses pip", SAID)
+    store.end_fact(fact.id, "codex", "", SAID)
+    store.forget_fact(fact.id)
+    assert store.list_ended_facts(SHOP) == []
+    with pytest.raises(RecallError, match="was forgotten"):
+        store.end_fact(fact.id, "codex", "", SAID)
+
+
+@pytest.mark.parametrize("text", ["2026-02-30", "2026-13", "20251103", "2025-11-3", "0000", "soon"])
+def test_what_is_not_a_date_is_refused(text):
+    with pytest.raises(RecallError, match="is not a date"):
+        end_date(text)
+
+
+def test_an_end_can_be_today_but_not_later():
+    today = date.today()
+    for length in (4, 7, 10):
+        assert end_date(today.isoformat()[:length]) == today.isoformat()[:length]
+    with pytest.raises(RecallError, match="still to come"):
+        end_date((today + timedelta(days=1)).isoformat())
+
+
+def test_older_code_never_gives_out_an_ended_fact(store):
+    """A session that was open during the update only knows `forgotten_at`."""
+    fact = store.add_fact(SHOP, "codex", "Uses pip", SAID)
+    store.end_fact(fact.id, "codex", "2025", SAID)
+    current = "SELECT id FROM facts WHERE forgotten_at IS NULL"
+    assert store.db.execute(current).fetchall() == []
+
+
 def test_delete_leaves_nothing_behind(store):
     fact = store.add_fact(SHOP, "codex", "Uses pip", SAID)
     store.replace_fact(fact.id, SHOP, "codex", "Uses uv", SAID)
@@ -183,7 +250,7 @@ def test_a_fact_is_found_by_meaning(store, monkeypatch, tmp_path):
 
     general = store.add_fact(None, "codex", "Mail goes out at noon", SAID)
     answer = facts.search(store, str(tmp_path), "penguins")
-    assert answer.startswith("No saved fact clearly fits, out of 1.")
+    assert answer.startswith("No current fact clearly fits, out of 1.")
     assert f"Probably about something else:\n- Fact {general.id}: Mail goes out at noon" in answer
 
 

@@ -1,6 +1,9 @@
 """Facts: what stays true between tasks, such as "this project uses uv, not pip".
 
-This holds what the three fact tools do, the list an assistant gets when a session starts,
+A fact can stop being useful in three ways. It was wrong, and is corrected (`change`). It was true
+and then something changed, so it is kept as history (`end`). Or nobody wants it (`forget`).
+
+This holds what the fact tools do, the list an assistant gets when a session starts,
 and the text of both.
 """
 
@@ -8,7 +11,15 @@ from datetime import datetime
 
 from recall import git
 from recall import search as searching
-from recall.store import Fact, RecallError, Store, fact_evidence, fact_text
+from recall.store import (
+    Fact,
+    RecallError,
+    Store,
+    end_date,
+    fact_evidence,
+    fact_text,
+    replacement_text,
+)
 
 # Every session pays for this list in tokens, so it has a limit. Codex also cuts what a hook
 # prints at about 2,500 tokens, and Claude Code at 10,000 characters.
@@ -16,11 +27,14 @@ MAX_LIST_CHARACTERS = 6_000
 MAX_FOUND = 20
 # With fewer matches than this, search adds the next closest facts.
 FEW_FOUND = 5
+# Facts that are no longer true are there to explain, not to follow, so a few are enough.
+MAX_ENDED_FOUND = 5
 
 LIST_HEADING = (
     "Facts from Recall, which the user agreed to save for every session. Follow them, unless "
     "the user says otherwise now. If one no longer matches the project, tell the user and offer "
-    "to correct it with change_fact."
+    "to correct it: with end_fact if it was true before and something changed, or with change_fact "
+    "if it was never right."
 )
 # Codex shows the model only the first paragraph of the server's instructions, so the rule for
 # saving has to be here too.
@@ -29,6 +43,7 @@ HOW_TO_SAVE = (
     "say in one line what you saved. If it is your own idea to remember something, ask first."
 )
 EVIDENCE_LEFT_OUT = "To save space, this list has no evidence. search_facts shows it."
+ENDED_HEADING = "No longer true. These are history, so do not follow them:"
 HERE, EVERYWHERE = "In this project:", "In every project:"
 
 
@@ -49,7 +64,7 @@ def save(
     if related:
         answer.append(
             "\nThese facts are about similar things. If one of them is no longer true, tell "
-            "the user and offer to forget it:"
+            "the user and offer to end it with end_fact:"
         )
         answer += map(line, related)
     return "\n".join(answer)
@@ -97,27 +112,82 @@ def change_question(
     )
 
 
+def end(
+    store: Store,
+    assistant: str,
+    folder: str,
+    fact_id: int,
+    evidence: str,
+    true_until: str = "",
+    new_text: str | None = None,
+) -> str:
+    """Keep a fact as history, and save what is true instead if that is known."""
+    _visible(store, fact_id, git.locate(folder).project, ended_too=True)
+    fact = store.end_fact(fact_id, assistant, true_until, evidence, new_text)
+    answer = ["Later sessions will not start with this fact any more:", line(fact, _scope(fact))]
+    if fact.replaced_by and new_text:
+        newer = store.get_fact(fact.replaced_by)
+        answer.append(f"True now, {_scope(newer)}, as fact {newer.id}: {newer.text}")
+    return "\n".join(answer)
+
+
+def end_question(
+    store: Store,
+    folder: str,
+    fact_id: int,
+    evidence: str,
+    true_until: str = "",
+    new_text: str | None = None,
+) -> str:
+    """What the user is asked before `end` runs with the same values."""
+    fact = _visible(store, fact_id, git.locate(folder).project, ended_too=True)
+    until, evidence = end_date(true_until) or fact.true_until, fact_evidence(evidence)
+    question = (
+        f"Keep this only as history, because it is no longer true?\n\n"
+        f"Fact {fact.id}, {_scope(fact)}: {fact.text}\n"
+        f"True until: {until or 'not known'}\nEvidence: {evidence}"
+    )
+    if text := replacement_text(fact, new_text):
+        question += f"\n\nTrue now, {_scope(fact)}: {text}"
+    return question
+
+
 def forget_question(store: Store, folder: str, fact_id: int) -> str:
     """What the user is asked before `forget` runs."""
-    fact = _visible(store, fact_id, git.locate(folder).project)
+    fact = _visible(store, fact_id, git.locate(folder).project, ended_too=True)
     return f"Forget this in later sessions?\n\nFact {fact.id}, {_scope(fact)}: {fact.text}"
 
 
 def search(store: Store, folder: str, words: str = "") -> str:
-    """The facts about a subject, best match first. No words means all."""
-    facts = store.list_facts(git.locate(folder).project)
-    if not facts:
+    """The facts about a subject, best match first. No words means all.
+
+    What is no longer true comes last, under its own heading, and never takes the place of a fact
+    that is true now.
+    """
+    here = git.locate(folder).project
+    facts, ended = store.list_facts(here), store.list_ended_facts(here)
+    if not facts and not ended:
         return "Recall has no facts for this project."
     if not words.strip():
-        return _lines(facts)
+        parts = [_lines(facts) if facts else "Recall has no current facts for this project."]
+        if ended:
+            parts.append(f"{ENDED_HEADING}\n{_lines(ended)}")
+        return "\n\n".join(parts)
+
     matches, others = find(store, facts, words)
+    ended_matches, _ = find(store, ended, words)
     parts = []
     if matches:
         parts.append(_lines(matches))
     else:
-        parts.append(f"No saved fact clearly fits, out of {len(facts)}.")
+        parts.append(f"No current fact clearly fits, out of {len(facts)}.")
     if others:
         parts.append(f"Probably about something else:\n{_lines(others)}")
+    if ended_matches:
+        parts.append(f"{ENDED_HEADING}\n{_lines(ended_matches, MAX_ENDED_FOUND)}")
+    elif ended:
+        # Search cannot always tell what fits, so never hide that there is more.
+        parts.append(f"Facts that are no longer true: {len(ended)}, and none clearly fits.")
     if not matches:
         parts.append("Leave out the words to see every fact.")
     return "\n\n".join(parts)
@@ -125,6 +195,8 @@ def search(store: Store, folder: str, words: str = "") -> str:
 
 def find(store: Store, facts: list[Fact], words: str) -> tuple[list[Fact], list[Fact]]:
     """The facts that match `words`, and the next closest ones, which probably do not fit."""
+    if not facts:
+        return [], []
     by_id = {fact.id: fact for fact in facts}
     texts = {fact.id: searching.Text(fact.text) for fact in facts}
     ranking = searching.among(store, texts, words, _COMMON)
@@ -135,15 +207,15 @@ def find(store: Store, facts: list[Fact], words: str) -> tuple[list[Fact], list[
     )
 
 
-def _lines(facts: list[Fact]) -> str:
-    lines = [line(fact, _scope(fact)) for fact in facts[:MAX_FOUND]]
-    if len(facts) > MAX_FOUND:
-        lines.append(f"and {len(facts) - MAX_FOUND} more. Search for words to find them.")
+def _lines(facts: list[Fact], most: int = MAX_FOUND) -> str:
+    lines = [line(fact, _scope(fact)) for fact in facts[:most]]
+    if len(facts) > most:
+        lines.append(f"and {len(facts) - most} more. Search for words to find them.")
     return "\n".join(lines)
 
 
 def forget(store: Store, folder: str, fact_id: int) -> str:
-    _visible(store, fact_id, git.locate(folder).project)
+    _visible(store, fact_id, git.locate(folder).project, ended_too=True)
     fact = store.forget_fact(fact_id)
     return f"Forgot fact {fact.id}: {fact.text}"
 
@@ -153,7 +225,7 @@ def session_list(store: Store, folder: str) -> str:
     facts = store.list_facts(git.locate(folder).project)
     if not facts:
         # Say so, or the assistant would call search_facts to be sure.
-        return f"Recall has no facts for this project yet. {HOW_TO_SAVE}"
+        return f"Recall has no current facts for this project. {HOW_TO_SAVE}"
     # Evidence helps to judge a fact, but knowing more facts helps more. So it is only here
     # while everything fits.
     evidence = sum(len(line(fact)) + 1 for fact in facts) <= MAX_LIST_CHARACTERS
@@ -178,10 +250,23 @@ def session_list(store: Store, folder: str) -> str:
 
 
 def line(fact: Fact, *notes: str, evidence: bool = True) -> str:
-    """A fact with the date it was saved, and its evidence on a second line."""
-    about = ", ".join([*notes, f"saved {day(fact.updated_at)}"])
-    text = f"- Fact {fact.id}: {fact.text} ({about})"
-    return f"{text}\n  {_evidence(fact)}" if evidence else text
+    """A fact with the date it was saved, and its evidence on a second line.
+
+    One that is no longer true says so before its text, wherever it is shown.
+    """
+    about = [*notes, f"saved {day(fact.updated_at)}"]
+    label = f"Fact {fact.id}"
+    if fact.ended_at:
+        label += ", NO LONGER TRUE"
+        about.append(f"true until {fact.true_until or 'an unknown date'}")
+        if fact.replaced_by:
+            about.append(f"replaced by fact {fact.replaced_by}")
+    text = f"- {label}: {fact.text} ({', '.join(about)})"
+    if evidence:
+        text += f"\n  {_evidence(fact)}"
+        if fact.ended_at:
+            text += f"\n  Evidence that it ended: {fact.end_evidence}"
+    return text
 
 
 def day(saved: str) -> str:
@@ -204,9 +289,9 @@ def _new_project(old: Fact, here: str, everywhere: bool | None) -> str | None:
     return None if everywhere else here
 
 
-def _visible(store: Store, fact_id: int, project: str) -> Fact:
+def _visible(store: Store, fact_id: int, project: str, ended_too: bool = False) -> Fact:
     """A fact of another project, or a forgotten one, may not be changed from here."""
-    fact = store.current_fact(fact_id)
+    fact = store.known_fact(fact_id) if ended_too else store.current_fact(fact_id)
     if fact.project not in (None, project):
         raise RecallError(f"Fact {fact_id} belongs to another project.")
     return fact

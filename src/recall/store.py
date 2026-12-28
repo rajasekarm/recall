@@ -5,12 +5,13 @@ the data safe live here and nowhere else.
 """
 
 import os
+import re
 import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, fields
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from recall.secrets import mask
@@ -234,6 +235,16 @@ MIGRATIONS = [
         DELETE FROM old_tasks WHERE id = old.id;
     END;
     """,
+    # A fact that was true and then stopped being true. `true_until` is when it stopped, as exact
+    # as anyone knows, and `ended_at` is when Recall was told. An ended fact has `forgotten_at` as
+    # well, so that a session with older code, which only knows that column, never gives it out as
+    # current. A fact that was only forgotten has no `ended_at`.
+    """
+    ALTER TABLE facts ADD COLUMN ended_at TEXT;
+    ALTER TABLE facts ADD COLUMN true_until TEXT NOT NULL DEFAULT '';
+    ALTER TABLE facts ADD COLUMN end_evidence TEXT NOT NULL DEFAULT '';
+    ALTER TABLE facts ADD COLUMN replaced_by INTEGER
+    """,
 ]
 
 
@@ -328,6 +339,9 @@ class Fact:
 
     `updated_at` is when the present text and evidence were saved. `evidence` is empty if the
     fact is older than that field.
+
+    If `ended_at` is set, it was true once and is kept as history. `true_until` is a day, a month
+    or a year, or empty if nobody knows. `replaced_by` is the fact that is true instead.
     """
 
     id: int
@@ -339,11 +353,15 @@ class Fact:
     updated_at: str
     forgotten_at: str | None
     evidence: str
+    ended_at: str | None
+    true_until: str
+    end_evidence: str
+    replaced_by: int | None
 
 
 @dataclass(frozen=True)
 class OldFact:
-    """What a fact said before it was replaced."""
+    """What a fact said before it was corrected."""
 
     fact_id: int
     version: int
@@ -789,22 +807,12 @@ class Store:
         """Save a new fact. If one already says exactly this, only its evidence is replaced."""
         text, evidence = fact_text(text), fact_evidence(evidence)
         with self._transaction():
-            same = self.db.execute(
-                "SELECT id, evidence FROM facts "
-                "WHERE project IS ? AND text = ? AND forgotten_at IS NULL",
-                (project, text),
-            ).fetchone()
-            if same:
-                if same["evidence"] != evidence:
-                    self._replace_fact(same["id"], project, assistant, text, evidence)
-                return self.get_fact(same["id"])
-            saved = now()
-            cursor = self.db.execute(
-                "INSERT INTO facts (project, text, evidence, assistant, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (project, text, evidence, assistant, saved, saved),
-            )
-            return self.get_fact(cursor.lastrowid)
+            same = self._same_fact(project, text)
+            if same is None:
+                return self._insert_fact(project, assistant, text, evidence)
+            if same.evidence != evidence:
+                self._replace_fact(same.id, project, assistant, text, evidence)
+            return self.get_fact(same.id)
 
     def replace_fact(
         self, fact_id: int, project: str | None, assistant: str, text: str, evidence: str
@@ -820,11 +828,46 @@ class Store:
             self._replace_fact(fact_id, project, assistant, text, evidence)
             return self.get_fact(fact_id)
 
-    def forget_fact(self, fact_id: int) -> Fact:
-        """Stop using a fact. The row stays, so a mistake can be looked up."""
+    def end_fact(
+        self,
+        fact_id: int,
+        assistant: str,
+        true_until: str,
+        evidence: str,
+        new_text: str | None = None,
+    ) -> Fact:
+        """Keep a fact as history, because it stopped being true.
+
+        `new_text` is what is true instead. It becomes a fact of its own, for the same projects,
+        in the same step, so that no session starts with both or with neither. Ending a fact again
+        corrects its date and evidence, or adds what replaced it.
+        """
+        true_until, evidence = end_date(true_until), fact_evidence(evidence)
         with self._transaction():
-            fact = self.current_fact(fact_id)
-            self.db.execute("UPDATE facts SET forgotten_at = ? WHERE id = ?", (now(), fact_id))
+            fact = self.known_fact(fact_id)
+            text = replacement_text(fact, new_text)
+            ended = now()
+            self.db.execute(
+                "UPDATE facts SET forgotten_at = ?, ended_at = ?, true_until = ?, "
+                "end_evidence = ? WHERE id = ?",
+                (ended, ended, true_until or fact.true_until, evidence, fact_id),
+            )
+            if text:
+                newer = self._same_fact(fact.project, text) or self._insert_fact(
+                    fact.project, assistant, text, evidence
+                )
+                self.db.execute(
+                    "UPDATE facts SET replaced_by = ? WHERE id = ?", (newer.id, fact_id)
+                )
+            return self.get_fact(fact_id)
+
+    def forget_fact(self, fact_id: int) -> Fact:
+        """Stop using a fact, also as history. The row stays, so a mistake can be looked up."""
+        with self._transaction():
+            fact = self.known_fact(fact_id)
+            self.db.execute(
+                "UPDATE facts SET forgotten_at = ?, ended_at = NULL WHERE id = ?", (now(), fact_id)
+            )
         return fact
 
     def delete_fact(self, fact_id: int) -> None:
@@ -833,6 +876,7 @@ class Store:
             if self.db.execute("DELETE FROM facts WHERE id = ?", (fact_id,)).rowcount == 0:
                 raise FactNotFound(f"There is no fact {fact_id}.")
             self.db.execute("DELETE FROM old_facts WHERE fact_id = ?", (fact_id,))
+            self.db.execute("UPDATE facts SET replaced_by = NULL WHERE replaced_by = ?", (fact_id,))
 
     def get_fact(self, fact_id: int) -> Fact:
         row = self.db.execute("SELECT * FROM facts WHERE id = ?", (fact_id,)).fetchone()
@@ -852,8 +896,20 @@ class Store:
         )
         return [_from_row(Fact, row) for row in rows]
 
+    def list_ended_facts(self, project: str) -> list[Fact]:
+        """What was true in a project or everywhere, and is not any more, the last ended first."""
+        rows = self.db.execute(
+            """
+            SELECT * FROM facts
+            WHERE (project = ? OR project IS NULL) AND ended_at IS NOT NULL
+            ORDER BY ended_at DESC, id DESC
+            """,
+            (project,),
+        )
+        return [_from_row(Fact, row) for row in rows]
+
     def all_facts(self) -> list[Fact]:
-        """Every fact of every project, with the forgotten ones."""
+        """Every fact of every project, with the ended and forgotten ones."""
         rows = self.db.execute("SELECT * FROM facts ORDER BY project, id")
         return [_from_row(Fact, row) for row in rows]
 
@@ -877,6 +933,23 @@ class Store:
         ).fetchone()
         return found["loaded_at"] if found else None
 
+    def _same_fact(self, project: str | None, text: str) -> Fact | None:
+        """The current fact that says exactly this."""
+        row = self.db.execute(
+            "SELECT * FROM facts WHERE project IS ? AND text = ? AND forgotten_at IS NULL",
+            (project, text),
+        ).fetchone()
+        return _from_row(Fact, row) if row else None
+
+    def _insert_fact(self, project: str | None, assistant: str, text: str, evidence: str) -> Fact:
+        saved = now()
+        cursor = self.db.execute(
+            "INSERT INTO facts (project, text, evidence, assistant, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (project, text, evidence, assistant, saved, saved),
+        )
+        return self.get_fact(cursor.lastrowid)
+
     def _replace_fact(
         self, fact_id: int, project: str | None, assistant: str, text: str, evidence: str
     ) -> None:
@@ -895,8 +968,19 @@ class Store:
         )
 
     def current_fact(self, fact_id: int) -> Fact:
+        """A fact that is true now."""
+        fact = self.known_fact(fact_id)
+        if fact.ended_at:
+            raise RecallError(
+                f"Fact {fact_id} is history, because it stopped being true. If it is true again, "
+                "save it as a new fact."
+            )
+        return fact
+
+    def known_fact(self, fact_id: int) -> Fact:
+        """A fact that is true now, or was."""
         fact = self.get_fact(fact_id)
-        if fact.forgotten_at:
+        if fact.forgotten_at and not fact.ended_at:
             raise RecallError(f"Fact {fact_id} was forgotten. Save it as a new fact instead.")
         return fact
 
@@ -1097,6 +1181,46 @@ def fact_evidence(text: str) -> str:
     if len(text) > MAX_EVIDENCE:
         raise RecallError(
             f"The evidence has {len(text)} characters and the limit is {MAX_EVIDENCE}. Shorten it."
+        )
+    return text
+
+
+def end_date(text: str) -> str:
+    """When a fact stopped being true: a day, a month, a year, or empty if nobody knows.
+
+    An assistant that had to give a day would make one up when the user says "last month".
+    """
+    text = text.strip()
+    if not text:
+        return ""
+    try:
+        if not re.fullmatch("[0-9]{4}(-[0-9]{2}){0,2}", text):
+            raise ValueError
+        date.fromisoformat(text + "-01-01"[len(text) - 4 :])
+    except ValueError:
+        raise RecallError(
+            f"{text!r} is not a date. Write it like 2026-12-28, or 2026-12 or 2026 if that is all "
+            "that is known, or leave it out."
+        ) from None
+    today = date.today().isoformat()  # on the user's own clock
+    if text > today[: len(text)]:
+        raise RecallError(
+            f"{text} is still to come, and today is {today}. End a fact once it is no longer true."
+        )
+    return text
+
+
+def replacement_text(old: Fact, text: str | None) -> str | None:
+    """Check what is true instead of a fact that ends."""
+    if text is None or not text.strip():
+        return None
+    text = fact_text(text)
+    if text == old.text:
+        raise RecallError("The new text says the same as the fact that ends.")
+    if old.replaced_by:
+        raise RecallError(
+            f"Fact {old.replaced_by} already took the place of fact {old.id}. If that one is no "
+            "longer right, change or end it instead."
         )
     return text
 
