@@ -203,11 +203,13 @@ def end_question(
     """What the user is asked before `end` runs with the same values."""
     fact = _visible(store, fact_id, git.locate(folder).project, ended_too=True)
     until, evidence = end_date(true_until) or fact.true_until, fact_evidence(evidence)
-    question = (
-        f"Keep this only as history, because it is no longer true?\n\n"
-        f"Fact {fact.id}, {_scope(fact)}: {fact.text}\n"
-        f"True until: {until or 'not known'}\nEvidence: {evidence}"
-    )
+    question = "Keep this only as history, because it is no longer true?"
+    dates = f"True until: {until or 'not known'}"
+    if fact.ended_at:
+        question = "Correct what is remembered about this fact? It is history already."
+        if until != fact.true_until:
+            dates += f"\nIt now says: {fact.true_until or 'not known'}"
+    question += f"\n\nFact {fact.id}, {_scope(fact)}: {fact.text}\n{dates}\nEvidence: {evidence}"
     if text := replacement_text(fact, new_text):
         question += f"\n\nTrue now, {_scope(fact)}: {text}"
     return question

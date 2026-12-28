@@ -100,6 +100,17 @@ HowtoEvidence = Annotated[
         "seen, or what the user said. Never a guess"
     ),
 ]
+# Claude Code tends to ask before it writes its result, whatever it is told. It shows what a tool is
+# given, so this puts the result in the question itself.
+Result = Annotated[
+    str,
+    Field(
+        min_length=1,
+        description="Shown to the user with the question, and not saved: what you just finished, "
+        "and what the check really showed, in one or two sentences. If there was no work, say "
+        "where the steps come from. Your full result still belongs in your message",
+    ),
+]
 HowtoId = Annotated[int, Field(description="The number of the how-to")]
 
 
@@ -164,6 +175,7 @@ def build_server(assistant: str) -> MCPServer:
 
     def may_save_howto(
         folder: str,
+        result: str,
         name: str,
         when_to_use: str,
         steps: str,
@@ -178,6 +190,7 @@ def build_server(assistant: str) -> MCPServer:
             question = howtos.save_question(
                 store,
                 folder,
+                result,
                 everywhere,
                 name=name,
                 when_to_use=when_to_use,
@@ -549,6 +562,7 @@ def build_server(assistant: str) -> MCPServer:
     def save_howto(
         folder: Folder,
         consent: Annotated[ElicitationResult[Consent], Resolve(may_save_howto)],
+        result: Result,
         name: HowtoName,
         when_to_use: WhenToUse,
         steps: Steps,

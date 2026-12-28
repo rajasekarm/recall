@@ -173,3 +173,21 @@ def test_a_session_that_missed_the_undo_does_not_bring_it_back(store, repo):
     store.undo_task(1, 2, 1)
     with pytest.raises(RecallError, match="Do not bring back what was undone"):
         handoff.save(store, "codex", folder, 1, 2, next="Tests")
+
+
+def test_a_failed_attempt_that_was_undone_is_not_forgotten(store, repo):
+    folder = str(repo.path)
+    handoff.save(store, "codex", folder, title="Login", goal="Sign in", failed="Port 8000")
+    handoff.save(store, "codex", folder, 1, 1, failed="Port 80\nLibrary X")
+    assert "a save was undone" not in handoff.resume(store, "claude-code", folder)
+    store.undo_task(1, 2, 1)
+
+    # It is still shown after later saves, until it is in the record again.
+    handoff.save(store, "claude-code", folder, 1, 3, next="Tests")
+    notes = handoff.resume(store, "codex", folder)
+    assert "Tried and failed: Port 8000\n" in notes
+    assert "before you try the same again:\nPort 80\nLibrary X\n\n" in notes
+    handoff.save(store, "codex", folder, 1, 4, failed="Library X on every port")
+    assert "before you try the same again:\nPort 80\n\n" in handoff.resume(store, "codex", folder)
+    handoff.save(store, "codex", folder, 1, 5, failed="Port 80")
+    assert "a save was undone" not in handoff.resume(store, "codex", folder)

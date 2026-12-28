@@ -76,7 +76,7 @@ def save(store: Store, assistant: str, folder: str, everywhere: bool, **values: 
     return "\n".join(answer)
 
 
-def save_question(store: Store, folder: str, everywhere: bool, **values: str) -> str:
+def save_question(store: Store, folder: str, result: str, everywhere: bool, **values: str) -> str:
     """What the user is asked before `save` runs with the same values.
 
     A how-to that cannot be saved is refused here, so that nobody is asked for nothing.
@@ -84,7 +84,10 @@ def save_question(store: Store, folder: str, everywhere: bool, **values: str) ->
     values = howto_values(values)
     store.require_free_name(values["name"], None if everywhere else git.locate(folder).project)
     place = EVERYWHERE if everywhere else HERE
-    return f"Remember how to do this in later sessions?\n\n{place} {_body(values)}"
+    return (
+        f"Finished: {' '.join(result.split())}\n\n"
+        f"Remember how to do this in later sessions?\n\n{place} {_body(values)}"
+    )
 
 
 def change(
