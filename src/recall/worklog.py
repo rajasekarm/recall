@@ -34,8 +34,10 @@ class _Subject:
 
 def about_task(store: Store, assistant: str, task: Task, since: str) -> TaskLog:
     """`since` only limits what is about the task. The rest is always from after its last save."""
-    links = store.session_links(task.project)
     log = store.list_log(task.project)
+    links = store.session_links(task.project)
+    if not _last_save_is_linked(task, links) and (missing := _missing_link(task, links, log)):
+        links.append(missing)
     subjects = _subjects(log, links)
     entries = _on_branch(log, assistant, task.branch)
     own = [entry for entry in entries if task.id in subjects[entry.id].tasks]
@@ -84,6 +86,24 @@ def _last_save_is_linked(task: Task, links: list[SessionLink]) -> bool:
         link.task_id == task.id and link.kind != "resumed" and link.created_at >= task.updated_at
         for link in links
     )
+
+
+def _missing_link(task: Task, links: list[SessionLink], log: list[LogEntry]) -> SessionLink | None:
+    """The link of the last save, if it is clear which session made it.
+
+    In Claude Code a hook adds the link just after the save, so a session that is killed in
+    between leaves none. Saving again takes the version from an earlier save or a resume, so it was
+    the last session that did either, unless that was in the other assistant.
+    """
+    before = [
+        link.session
+        for link in links
+        if link.task_id == task.id and link.created_at <= task.updated_at
+    ]
+    assistants = {entry.session: entry.assistant for entry in log}
+    if not before or assistants.get(before[-1]) != task.assistant:
+        return None
+    return SessionLink(before[-1], task.id, "saved", task.updated_at)
 
 
 def _subjects(log: list[LogEntry], links: list[SessionLink]) -> dict[int, _Subject]:
