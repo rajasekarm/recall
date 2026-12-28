@@ -125,3 +125,32 @@ def test_facts(repo, store, monkeypatch, capsys):
     main(["fact", "1", "--delete"])
     assert main(["fact", "1"]) == 1
     assert "There is no fact 1." in capsys.readouterr().err
+
+
+def test_howtos(repo, store, monkeypatch, capsys):
+    monkeypatch.chdir(repo.path)
+    main(["howtos"])
+    assert "No how-tos yet" in capsys.readouterr().out
+
+    values = {"when_to_use": "To ship", "how_to_check": "Look", "evidence": "Done today"}
+    here = str(repo.path)
+    store.add_howto(here, "claude-code", name="Release", steps="1. Push", **values)
+    store.replace_howto(1, here, "codex", steps="1. Test\n2. Push", evidence="Failed without")
+    store.add_howto("/code/blog", "codex", name="Post", steps="1. Write", **values)
+    store.forget_howto(2)
+    main(["howtos"])
+    assert capsys.readouterr().out == f"{here}\n- How-to 1: Release. Use when: To ship\n"
+    main(["howtos", "--all"])
+    today = date.today().isoformat()
+    line = f"/code/blog\n- How-to 2: Post. Use when: To ship (forgotten {today})\n"
+    assert line in capsys.readouterr().out
+
+    main(["howto", "1"])
+    now, before = capsys.readouterr().out.split("--- Version 1, ")
+    assert "1. Test\n2. Push" in now
+    assert "Saved by Codex just now" in now
+    assert before.startswith(f"{today} to {today}, by Claude Code\nRelease\n")
+    assert "Steps:\n1. Push\n" in before
+    main(["howto", "1", "--delete"])
+    assert main(["howto", "1"]) == 1
+    assert "There is no how-to 1." in capsys.readouterr().err

@@ -24,6 +24,16 @@ LOG_DAYS = 14
 MAX_LOG_TEXT = 20_000
 MAX_FACT_TEXT = 500
 MAX_EVIDENCE = 300
+# The parts of a how-to and the most characters each may have. The first two are loaded in every
+# session, so they are short. The rest is only read when the how-to is used.
+HOWTO_FIELDS = {
+    "name": 80,
+    "when_to_use": 200,
+    "steps": 4000,
+    "how_to_check": 1000,
+    "pitfalls": 2000,
+    "evidence": MAX_EVIDENCE,
+}
 
 # Each entry moves the database forward by one version. To change the tables, add a new
 # entry at the end. Never edit an old one, because existing files have already run it.
@@ -151,6 +161,40 @@ MIGRATIONS = [
         created_at TEXT NOT NULL
     )
     """,
+    # How-tos work like facts: `howtos` holds each one as it is now, `old_howtos` what it said
+    # before, no project means every project, and a forgotten one stays but is never given out.
+    """
+    CREATE TABLE howtos (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        project      TEXT,
+        name         TEXT NOT NULL,
+        when_to_use  TEXT NOT NULL,
+        steps        TEXT NOT NULL,
+        how_to_check TEXT NOT NULL,
+        pitfalls     TEXT NOT NULL DEFAULT '',
+        evidence     TEXT NOT NULL,
+        version      INTEGER NOT NULL DEFAULT 1,
+        assistant    TEXT NOT NULL,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL,
+        forgotten_at TEXT
+    );
+    CREATE INDEX howtos_by_project ON howtos (project);
+    CREATE TABLE old_howtos (
+        howto_id     INTEGER NOT NULL,
+        version      INTEGER NOT NULL,
+        project      TEXT,
+        name         TEXT NOT NULL,
+        when_to_use  TEXT NOT NULL,
+        steps        TEXT NOT NULL,
+        how_to_check TEXT NOT NULL,
+        pitfalls     TEXT NOT NULL,
+        evidence     TEXT NOT NULL,
+        assistant    TEXT NOT NULL,
+        saved_at     TEXT NOT NULL,
+        PRIMARY KEY (howto_id, version)
+    )
+    """,
 ]
 
 
@@ -260,6 +304,42 @@ class OldFact:
     evidence: str
 
 
+@dataclass(frozen=True)
+class Howto:
+    """Steps that worked, to repeat them. `project` is None if they work everywhere."""
+
+    id: int
+    project: str | None
+    name: str
+    when_to_use: str
+    steps: str
+    how_to_check: str
+    pitfalls: str
+    evidence: str
+    version: int
+    assistant: str
+    created_at: str
+    updated_at: str
+    forgotten_at: str | None
+
+
+@dataclass(frozen=True)
+class OldHowto:
+    """What a how-to said before it was changed."""
+
+    howto_id: int
+    version: int
+    project: str | None
+    name: str
+    when_to_use: str
+    steps: str
+    how_to_check: str
+    pitfalls: str
+    evidence: str
+    assistant: str
+    saved_at: str
+
+
 @dataclass
 class Progress:
     """What a session did since it last saved its task.
@@ -291,6 +371,10 @@ class TaskNotFound(RecallError):
 
 
 class FactNotFound(RecallError):
+    pass
+
+
+class HowtoNotFound(RecallError):
     pass
 
 
@@ -733,6 +817,112 @@ class Store:
             raise RecallError(f"Fact {fact_id} was forgotten. Save it as a new fact instead.")
         return fact
 
+    def add_howto(self, project: str | None, assistant: str, **values: str) -> Howto:
+        """Save a new how-to. Every field is needed, except pitfalls."""
+        values = howto_values({**dict.fromkeys(HOWTO_FIELDS, ""), **values})
+        with self._transaction():
+            self.require_free_name(values["name"], project)
+            saved = now()
+            row = {
+                **values,
+                "project": project,
+                "assistant": assistant,
+                "created_at": saved,
+                "updated_at": saved,
+            }
+            columns = ", ".join(row)
+            slots = ", ".join(f":{name}" for name in row)
+            cursor = self.db.execute(f"INSERT INTO howtos ({columns}) VALUES ({slots})", row)
+            return self.get_howto(cursor.lastrowid)
+
+    def replace_howto(
+        self, howto_id: int, project: str | None, assistant: str, **values: str
+    ) -> Howto:
+        """Change only the fields given, and keep what the how-to said before.
+
+        As with a fact, the last change wins, and the other one is still in `old_howtos`.
+        """
+        values = howto_values(values)
+        with self._transaction():
+            old = self.current_howto(howto_id)
+            self.require_free_name(values.get("name", old.name), project, except_id=howto_id)
+            copied = f"version, project, {', '.join(HOWTO_FIELDS)}, assistant"
+            self.db.execute(
+                f"INSERT INTO old_howtos (howto_id, {copied}, saved_at) "
+                f"SELECT id, {copied}, updated_at FROM howtos WHERE id = ?",
+                (howto_id,),
+            )
+            row = {**values, "project": project, "assistant": assistant, "updated_at": now()}
+            changes = ", ".join(f"{name} = :{name}" for name in row)
+            self.db.execute(
+                f"UPDATE howtos SET {changes}, version = version + 1 WHERE id = :id",
+                {**row, "id": howto_id},
+            )
+            return self.get_howto(howto_id)
+
+    def forget_howto(self, howto_id: int) -> Howto:
+        """Stop using a how-to. The row stays, so a mistake can be looked up."""
+        with self._transaction():
+            howto = self.current_howto(howto_id)
+            self.db.execute("UPDATE howtos SET forgotten_at = ? WHERE id = ?", (now(), howto_id))
+        return howto
+
+    def delete_howto(self, howto_id: int) -> None:
+        """Delete a how-to and everything it said before."""
+        with self._transaction():
+            if self.db.execute("DELETE FROM howtos WHERE id = ?", (howto_id,)).rowcount == 0:
+                raise HowtoNotFound(f"There is no how-to {howto_id}.")
+            self.db.execute("DELETE FROM old_howtos WHERE howto_id = ?", (howto_id,))
+
+    def get_howto(self, howto_id: int) -> Howto:
+        row = self.db.execute("SELECT * FROM howtos WHERE id = ?", (howto_id,)).fetchone()
+        if row is None:
+            raise HowtoNotFound(f"There is no how-to {howto_id}.")
+        return _from_row(Howto, row)
+
+    def current_howto(self, howto_id: int) -> Howto:
+        howto = self.get_howto(howto_id)
+        if howto.forgotten_at:
+            raise RecallError(f"How-to {howto_id} was forgotten. Save it as a new one instead.")
+        return howto
+
+    def list_howtos(self, project: str) -> list[Howto]:
+        """What can be used in a project: its own how-tos first, then the ones for everywhere."""
+        rows = self.db.execute(
+            """
+            SELECT * FROM howtos
+            WHERE (project = ? OR project IS NULL) AND forgotten_at IS NULL
+            ORDER BY project IS NULL, updated_at DESC, id DESC
+            """,
+            (project,),
+        )
+        return [_from_row(Howto, row) for row in rows]
+
+    def all_howtos(self) -> list[Howto]:
+        """Every how-to of every project, with the forgotten ones."""
+        rows = self.db.execute("SELECT * FROM howtos ORDER BY project, id")
+        return [_from_row(Howto, row) for row in rows]
+
+    def old_howtos(self, howto_id: int) -> list[OldHowto]:
+        """What a how-to said before, newest first."""
+        rows = self.db.execute(
+            "SELECT * FROM old_howtos WHERE howto_id = ? ORDER BY version DESC", (howto_id,)
+        )
+        return [_from_row(OldHowto, row) for row in rows]
+
+    def require_free_name(
+        self, name: str, project: str | None, except_id: int | None = None
+    ) -> None:
+        """Two how-tos with one name in one place would leave an assistant to guess."""
+        for howto in self.db.execute(
+            "SELECT id, name FROM howtos WHERE project IS ? AND forgotten_at IS NULL", (project,)
+        ):
+            if howto["id"] != except_id and howto["name"].casefold() == name.casefold():
+                raise RecallError(
+                    f"How-to {howto['id']} is already called {howto['name']!r}. Read it with "
+                    "find_howtos, then change that one or choose another name."
+                )
+
     def _remove_from_index(self, task_id: int) -> None:
         self.db.execute("DELETE FROM task_index WHERE task_id = ?", (task_id,))
         if self.db.execute("DELETE FROM task_words WHERE rowid = ?", (task_id,)).rowcount:
@@ -826,6 +1016,25 @@ def fact_evidence(text: str) -> str:
             f"The evidence has {len(text)} characters and the limit is {MAX_EVIDENCE}. Shorten it."
         )
     return text
+
+
+def howto_values(values: dict[str, str]) -> dict[str, str]:
+    """Check the given fields of a how-to, and take out secrets."""
+    clean = {}
+    for name, text in values.items():
+        label, limit = name.replace("_", " "), HOWTO_FIELDS[name]
+        # The steps, the check and the pitfalls may have several lines.
+        text = text.strip() if limit >= 1000 else " ".join(text.split())
+        text = mask(text)
+        if not text and name != "pitfalls":
+            raise RecallError(f"A how-to needs text for: {label}.")
+        if len(text) > limit:
+            raise RecallError(
+                f"In this how-to, {label} has {len(text)} characters and the limit is {limit}. "
+                "Shorten it."
+            )
+        clean[name] = text
+    return clean
 
 
 def _create_private_file(path: Path) -> None:

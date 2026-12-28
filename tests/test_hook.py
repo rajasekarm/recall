@@ -167,6 +167,41 @@ def test_evidence_makes_room_for_more_facts(repo):
     assert "search_facts shows it" in text
 
 
+def test_new_session_starts_with_the_names_of_howtos(repo):
+    assert "call Recall's save_howto" in start_session(repo, "codex")
+    values = {"steps": "1. Secret step", "how_to_check": "Look", "evidence": "Done today"}
+    with Store() as store:
+        for project, name in ((None, "Tidy branches"), (str(repo.path), "Release")):
+            store.add_howto(project, "codex", name=name, when_to_use=f"To {name}", **values)
+        store.add_howto("/elsewhere", "codex", name="Deploy", when_to_use="To deploy", **values)
+    text = start_session(repo, "claude-code")
+    assert (
+        "\n- How-to 2: Release. Use when: To Release"
+        "\n- How-to 1: Tidy branches. Use when: To Tidy branches\n\n" in text
+    )
+    assert "Secret step" not in text, "the steps are only loaded when they are needed"
+    assert "Deploy" not in text
+
+
+@pytest.mark.parametrize(("count", "shown"), [(20, 20), (60, 48)])
+def test_long_list_of_howtos_is_cut(repo, count, shown):
+    with Store() as store:
+        for number in range(count):
+            store.add_howto(
+                str(repo.path),
+                "codex",
+                name=f"{number:02} does something",
+                when_to_use="x" * 150,
+                steps="1. Go",
+                how_to_check="Look",
+                evidence="Done today",
+            )
+    text = start_session(repo, "codex")
+    assert text.count("\n- How-to ") == shown
+    assert "xxx" not in text, "the names matter more than when to use them"
+    assert ("more did not fit. find_howtos lists them." in text) == (shown < count)
+
+
 def test_facts_reach_the_assistant_through_the_real_command(repo):
     with Store() as store:
         store.add_fact(str(repo.path), "codex", "Le café est fermé", "The user said so")
