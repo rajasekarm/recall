@@ -62,7 +62,9 @@ def build_parser() -> argparse.ArgumentParser:
     delete.set_defaults(run=run_delete)
 
     known = commands.add_parser("facts", help="list what both assistants know in this project")
-    known.add_argument("--all", action="store_true", help="every project, with forgotten facts")
+    known.add_argument(
+        "--all", action="store_true", help="every project, with ended and forgotten facts"
+    )
     known.set_defaults(run=run_facts)
 
     fact = commands.add_parser("fact", help="show one fact and what it said before")
@@ -197,7 +199,8 @@ def run_facts(options: argparse.Namespace) -> int:
         if place != heading:
             heading = place
             print(heading)
-        notes = [f"forgotten {facts.day(fact.forgotten_at)}"] if fact.forgotten_at else []
+        forgotten = fact.forgotten_at and not fact.ended_at
+        notes = [f"forgotten {facts.day(fact.forgotten_at)}"] if forgotten else []
         print(facts.line(fact, *notes))
     return 0
 
@@ -215,7 +218,9 @@ def run_fact(options: argparse.Namespace) -> int:
     print(f"  Saved by {handoff.assistant_name(fact.assistant)} {handoff.age(fact.updated_at)}")
     if old:
         print(f"  First saved {facts.day(fact.created_at)}")
-    if fact.forgotten_at:
+    if fact.ended_at:
+        print(f"  Recall was told that it ended {facts.day(fact.ended_at)}")
+    elif fact.forgotten_at:
         print(f"  Forgotten {facts.day(fact.forgotten_at)}")
     until = fact.updated_at
     for each in old:

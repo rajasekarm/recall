@@ -20,6 +20,7 @@ TOOLS = {
     "search_history",
     "save_fact",
     "change_fact",
+    "end_fact",
     "search_facts",
     "forget_fact",
     "save_howto",

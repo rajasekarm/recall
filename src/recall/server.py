@@ -46,7 +46,8 @@ stops a save, so it is up to you to save only what the user wants.
 you saved.
 - When you notice a lasting preference, rule or decision, ask in one line if you should remember \
 it, and call save_fact only after a yes. Do not ask about what the code or its documents say.
-- To correct a fact, call change_fact. Do not save a second one that disagrees.
+- If a fact was true and something changed, call end_fact, and give what is true now as new_text. \
+If it was wrong from the start, call change_fact. Do not save a second one that disagrees.
 - If you were not shown any facts from Recall in this session, call search_facts before you \
 start on a task.
 
@@ -124,7 +125,7 @@ def _ask(question: str) -> Elicit[Consent]:
 
 
 def build_server(assistant: str) -> MCPServer:
-    # A new fact is saved without a prompt, but one that is there already is only changed or
+    # A new fact is saved without a prompt, but one that is there already is only changed, ended or
     # forgotten with the user's yes. A how-to also needs a yes when it is new, because a wrong
     # one is carried out. Claude Code asks because of a rule that the installer adds.
     # Codex asks about tools marked as destructive, but its automatic reviewer may answer in the
@@ -144,6 +145,14 @@ def build_server(assistant: str) -> MCPServer:
         with _store() as store:
             question = facts.change_question(store, folder, fact_id, text, evidence, everywhere)
         return _ask(question)
+
+    def may_end(
+        folder: str, fact_id: int, evidence: str, true_until: str, new_text: str | None
+    ) -> Consent | Elicit[Consent]:
+        if not asks_itself:
+            return Consent(answer="Yes")
+        with _store() as store:
+            return _ask(facts.end_question(store, folder, fact_id, evidence, true_until, new_text))
 
     def may_forget(folder: str, fact_id: int) -> Consent | Elicit[Consent]:
         if not asks_itself:
@@ -426,14 +435,57 @@ def build_server(assistant: str) -> MCPServer:
             Field(description="Only to change where it holds: true for all the user's projects"),
         ] = None,
     ) -> str:
-        """Replace what a saved fact says, when it is no longer right or complete.
+        """Correct a saved fact that was wrong or incomplete from the start.
 
-        The user is asked to approve it. Send the whole new text and its evidence. Recall keeps
-        the old ones.
+        If it was true and then something changed, call end_fact instead. The user is asked to
+        approve it. Send the whole new text and its evidence. Recall keeps the old ones.
         """
         _require_yes(consent)
         with _store() as store:
             return facts.change(store, assistant, folder, fact_id, text, evidence, everywhere)
+
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(
+            title="End a fact", destructive_hint=not asks_itself, open_world_hint=False
+        ),
+    )
+    def end_fact(
+        folder: Folder,
+        consent: Annotated[ElicitationResult[Consent], Resolve(may_end)],
+        fact_id: Annotated[int, Field(description="The fact that is no longer true")],
+        evidence: Annotated[
+            str,
+            Field(
+                description="How it is known that this changed: what the user said, a file and "
+                "line, or a command and its result. Never a guess"
+            ),
+        ],
+        true_until: Annotated[
+            str,
+            Field(
+                description="When it stopped being true, which can be long before today: "
+                "2026-12-28, or 2026-12 or 2026 if that is all you know. Leave out if you do not "
+                "know. Never guess"
+            ),
+        ] = "",
+        new_text: Annotated[
+            str | None,
+            Field(
+                description="What is true instead, as one fact that is clear without this "
+                "conversation. Saved in the same step. Leave out if nothing took its place"
+            ),
+        ] = None,
+    ) -> str:
+        """Mark a fact that was true and no longer is, such as after a move from pip to uv.
+
+        The user is asked to approve it, together with new_text. Recall keeps the fact as history:
+        later sessions do not start with it, and search shows it as no longer true. If it was never
+        true, call change_fact. To correct the date of an ended fact, call this again.
+        """
+        _require_yes(consent)
+        with _store() as store:
+            return facts.end(store, assistant, folder, fact_id, evidence, true_until, new_text)
 
     @server.tool(
         structured_output=False,
@@ -449,7 +501,8 @@ def build_server(assistant: str) -> MCPServer:
     ) -> str:
         """Find saved facts about this project and about the user's preferences everywhere.
 
-        It finds the same meaning in other words, and says so when nothing clearly fits.
+        It finds the same meaning in other words, and says so when nothing clearly fits. It also
+        finds what used to be true, and marks it. Do not follow that.
         """
         with _store() as store:
             return facts.search(store, folder, words)
@@ -465,7 +518,10 @@ def build_server(assistant: str) -> MCPServer:
         consent: Annotated[ElicitationResult[Consent], Resolve(may_forget)],
         fact_id: Annotated[int, Field(description="The fact to forget")],
     ) -> str:
-        """Stop using a fact that is no longer true. Only call this when the user agreed."""
+        """Drop a fact that the user does not want remembered. The user is asked to approve it.
+
+        If it was true and no longer is, call end_fact, which keeps it as history.
+        """
         _require_yes(consent)
         with _store() as store:
             return facts.forget(store, folder, fact_id)
