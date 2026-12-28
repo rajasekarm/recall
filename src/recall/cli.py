@@ -228,7 +228,7 @@ def run_install(options: argparse.Namespace) -> int:
     print("\n".join(report.lines))
     if report.problems:
         print("\nSome steps were not done. See the lines above.")
-    print("\nRestart any open Claude Code or Codex session.")
+    print("\nRestart any open Claude Code or Codex session, so that it uses this version.")
     if install.find_command("codex"):
         print("In Codex, type /hooks and trust Recall's hooks. Until then, Codex")
         print(

@@ -5,7 +5,7 @@ import stat
 import pytest
 
 from recall import store as store_module
-from recall.store import Location, RecallError, StaleTask, Store, TaskNotFound
+from recall.store import Location, OutdatedRecall, RecallError, StaleTask, Store, TaskNotFound
 
 MAIN = Location(project="/code/shop", folder="/code/shop", branch="main")
 LOGIN = Location(project="/code/shop", folder="/code/shop", branch="google-login")
@@ -128,10 +128,52 @@ def test_only_this_user_can_open_the_file(store, recall_home):
     assert {stat.S_IMODE(file.stat().st_mode) for file in files} == {0o600}
 
 
-def test_newer_database_is_not_touched(recall_home):
-    with Store() as store:
-        store.db.execute("PRAGMA user_version = 999")
-    with pytest.raises(RecallError, match="Install the latest"):
+def update_recall(monkeypatch, migration, breaking=False):
+    """Let a newer Recall open the database once, and then go on with this one."""
+    newer = [*store_module.MIGRATIONS, migration]
+    with monkeypatch.context() as patch:
+        patch.setattr(store_module, "MIGRATIONS", newer)
+        if breaking:
+            patch.setattr(store_module, "OLDEST_COMPATIBLE", len(newer))
+        Store().close()
+
+
+def test_an_open_session_keeps_working_after_an_update(store, monkeypatch):
+    """The newer Recall adds a column to every table, and the older code uses all of them."""
+    names = "tasks checks log paused_projects facts old_facts fact_loads task_index progress"
+    columns = [f"ALTER TABLE {name} ADD COLUMN extra TEXT DEFAULT 'new'" for name in names.split()]
+    before = make_task(store)
+    update_recall(monkeypatch, "; ".join([*columns, "CREATE TABLE extra (id INTEGER)"]))
+
+    with Store() as older:
+        task = older.update_task(before.id, 1, LOGIN, "codex", done="Route")
+        assert older.list_tasks() == [task]
+        older.index_task(task, "google login")
+        assert older.match_tasks(None, ["google"], every_word=True) == [task.id]
+        older.add_check(task.id, 1, "codex", "claude-code", "correct", None)
+        assert len(older.list_checks()) == 1
+        older.add_log(LOGIN, "codex", "s", "prompt", "Hello")
+        assert [each.text for each in older.list_log(LOGIN.project, 5)] == ["Hello"]
+        older.set_paused(LOGIN.project, True)
+        assert older.is_paused(LOGIN.project)
+        fact = older.add_fact(None, "codex", "Use uv", "The user said so")
+        older.replace_fact(fact.id, None, "codex", "Use uv, not pip", "The user said so")
+        assert [each.text for each in older.list_facts(LOGIN.project)] == ["Use uv, not pip"]
+        assert [each.text for each in older.old_facts(fact.id)] == ["Use uv"]
+        older.note_facts_loaded("codex")
+        assert older.facts_loaded("codex")
+        for steps in (0, 1):
+            with older.progress("s", LOGIN) as progress:
+                assert progress.steps == steps
+                progress.steps += 1
+        # The older code must not take the database back to its own version.
+        [version] = older.db.execute("PRAGMA user_version").fetchone()
+        assert version == len(store_module.MIGRATIONS) + 1
+
+
+def test_older_code_leaves_a_database_alone_that_it_cannot_use(recall_home, monkeypatch):
+    update_recall(monkeypatch, "DROP TABLE checks", breaking=True)
+    with pytest.raises(OutdatedRecall, match="Install the latest"):
         Store()
 
 

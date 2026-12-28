@@ -18,7 +18,7 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from recall import __version__, facts, handoff, history
-from recall.store import RecallError, StaleTask, Store
+from recall.store import OutdatedRecall, RecallError, StaleTask, Store
 
 # Codex may only look at the first 512 characters, so the essentials come first.
 INSTRUCTIONS = """\
@@ -318,5 +318,12 @@ def _store() -> Iterator[Store]:
             yield store
     except StaleTask as error:
         raise ToolError(handoff.explain_stale(error)) from error
+    except OutdatedRecall as error:
+        # This process started before an update, and the assistant keeps it until it is closed.
+        raise ToolError(
+            "Recall was updated while this session was open, and its tools cannot work here any "
+            "more. Nothing was saved or read. Tell the user to restart this session: close it, "
+            "then open it again. Recall does not have to be installed again. Do not retry."
+        ) from error
     except (RecallError, sqlite3.Error, OSError) as error:
         raise ToolError(str(error)) from error
