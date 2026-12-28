@@ -123,7 +123,7 @@ def change_question(
     for name, text in changed.items():
         before = getattr(old, name)
         if text != before:
-            parts.append(f"{_LABELS[name]}:\n{_difference(before, text)}")
+            parts.append(f"{_LABELS[name]}:\n{difference(before, text)}")
     return _with_an_end("\n\n".join(parts))
 
 
@@ -236,7 +236,7 @@ def _with_an_end(question: str) -> str:
     )
 
 
-def _difference(before: str, after: str) -> str:
+def difference(before: str, after: str) -> str:
     """Both texts as one, with - before a line that goes and + before one that comes."""
     lines = difflib.ndiff(before.splitlines(), after.splitlines())
     return "\n".join(each for each in lines if not each.startswith("?"))

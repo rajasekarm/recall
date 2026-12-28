@@ -8,7 +8,18 @@ from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
-from recall import __version__, doctor, facts, git, handoff, history, hook, howtos, install
+from recall import (
+    __version__,
+    doctor,
+    facts,
+    git,
+    handoff,
+    history,
+    hook,
+    howtos,
+    install,
+    versions,
+)
 from recall.handoff import ASSISTANTS
 from recall.store import RecallError, Store, default_path
 
@@ -33,7 +44,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     show = commands.add_parser("show", help="show everything saved about one task")
     show.add_argument("task_id", type=int)
+    show.add_argument("--version", type=int, metavar="N", help="what it said in version N")
     show.set_defaults(run=run_show)
+
+    earlier = commands.add_parser("versions", help="show what each save changed in one task")
+    earlier.add_argument("task_id", type=int)
+    earlier.set_defaults(run=run_versions)
+
+    undo = commands.add_parser("undo", help="undo the last change to the record of one task")
+    undo.add_argument("task_id", type=int)
+    undo.add_argument("--to", type=int, metavar="N", help="go back to version N instead")
+    undo.set_defaults(run=run_undo)
 
     delete = commands.add_parser("delete", help="delete one task for good")
     delete.add_argument("task_id", type=int)
@@ -124,7 +145,28 @@ def run_search(options: argparse.Namespace) -> int:
 
 def run_show(options: argparse.Namespace) -> int:
     with Store() as store:
-        print(handoff.record(store.get_task(options.task_id)))
+        print(handoff.record(versions.get(store, options.task_id, options.version)))
+    return 0
+
+
+def run_versions(options: argparse.Namespace) -> int:
+    with Store() as store:
+        print(versions.overview(store, options.task_id))
+    print(f"\nTo read one in full: recall show {options.task_id} --version N")
+    print(f"To go back to one: recall undo {options.task_id} --to N")
+    return 0
+
+
+def run_undo(options: argparse.Namespace) -> int:
+    with Store() as store:
+        old = store.get_task(options.task_id)
+        # Undoing twice in a row brings the change back, because an undo is a change as well.
+        back_to = old.version - 1 if options.to is None else options.to
+        if back_to < 1:
+            raise RecallError(f"Task {old.id} has no earlier version to go back to.")
+        new = store.undo_task(old.id, old.version, back_to)
+    print(versions.what_changed(old, new, back_to))
+    print(f"\nTo undo this: recall undo {new.id} --to {old.version}")
     return 0
 
 
