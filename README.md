@@ -277,28 +277,3 @@ other programs may use it.
 Your tasks, facts and how-tos are kept in `~/.recall/recall.db` on this machine. Resuming a task
 sends its record to the company behind that assistant, starting a session sends the facts and the
 names of how-tos, and searching or reading sends what it finds. The search model itself sends nothing.
-
-## Working on Recall
-
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/). It downloads
-Python and the libraries for you, into a `.venv` folder inside this project.
-
-```bash
-git clone https://github.com/rajasekarm/recall
-cd recall
-uv run recall --version   # run the command
-uv run recall install     # connect this copy, to try your changes
-uv run pytest             # run the tests
-uv run ruff check .       # look for mistakes
-uv run ruff format .      # tidy the layout
-```
-
-| Path | What it holds |
-| --- | --- |
-| `pyproject.toml` | Name, Python version, libraries and tool settings |
-| `uv.lock` | The exact library versions, so every machine gets the same ones |
-| `src/recall/` | The code |
-| `tests/` | The tests |
-| `evals/` | Measures how well search works, `uv run python evals/search.py`, and how often a repeated or conflicting fact is missed, `uv run python evals/saves.py` |
-| `install.sh` | The installer that people download |
-| `.github/workflows/tests.yml` | Runs the tests on Linux and macOS for each pull request |
