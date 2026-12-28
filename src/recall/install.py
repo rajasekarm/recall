@@ -20,9 +20,10 @@ from recall import embedding, progress
 from recall.store import RecallError, default_path, now
 
 SERVER = "recall"
-SKILLS = ("recall-resume", "recall-handoff", "recall-save")
+SKILLS = ("recall-resume", "recall-handoff", "recall-save", "recall-howto")
 # In Claude Code, "ask" wins over every "allow", and it also asks in auto mode. Saving a new fact
-# runs without asking, but changing or forgetting one always takes your yes.
+# runs without asking, but changing or forgetting one always takes your yes. So does a new how-to,
+# because a wrong one is carried out. In Codex, server.py asks for the same tools.
 TOOL_PERMISSIONS = {
     "allow": (
         "mcp__recall__save_task",
@@ -30,8 +31,15 @@ TOOL_PERMISSIONS = {
         "mcp__recall__search_history",
         "mcp__recall__search_facts",
         "mcp__recall__save_fact",
+        "mcp__recall__find_howtos",
     ),
-    "ask": ("mcp__recall__change_fact", "mcp__recall__forget_fact"),
+    "ask": (
+        "mcp__recall__change_fact",
+        "mcp__recall__forget_fact",
+        "mcp__recall__save_howto",
+        "mcp__recall__change_howto",
+        "mcp__recall__forget_howto",
+    ),
 }
 HOOK_TIMEOUT_SECONDS = 10
 # Events that happen for every tool, and the tools that matter to Recall.

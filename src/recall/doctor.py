@@ -20,6 +20,10 @@ TOOLS = {
     "change_fact",
     "search_facts",
     "forget_fact",
+    "save_howto",
+    "change_howto",
+    "find_howtos",
+    "forget_howto",
 }
 START_SECONDS = 20
 

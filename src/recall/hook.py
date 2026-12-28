@@ -1,4 +1,4 @@
-"""What happens by itself: logging what is said, loading facts, and reminders to save.
+"""What happens by itself: logging what is said, loading memory, and reminders to save.
 
 Claude Code and Codex run `recall hook` at fixed moments and describe the event as JSON on
 stdin. Both use the same names for the events and fields used here.
@@ -8,12 +8,13 @@ import json
 import traceback
 from pathlib import Path
 
-from recall import facts, git, history, progress
+from recall import facts, git, history, howtos, progress
 from recall.store import Store, default_path, now
 
 MAX_ERROR_LOG_BYTES = 100_000
 
-# This goes first, because Codex cuts long output, and the list of facts can be long.
+# This goes first and the facts go late, because Codex cuts long output, and their list can be
+# long.
 SAVE_THE_TASK = (
     "When you start work that will change files, call Recall's save_task with a title and goal. "
     "Update it after each finished step, and set status to done when the goal is met. Another "
@@ -30,7 +31,7 @@ def handle(assistant: str, text: str) -> str:
     try:
         event = json.loads(text)
         if event["hook_event_name"] == "SessionStart":
-            return _load_facts(assistant, event["cwd"])
+            return _load_memory(assistant, event["cwd"])
         if event["hook_event_name"] == "PostToolUse":
             return _after_tool(event)
         kind, message = _read(event)
@@ -46,16 +47,17 @@ def handle(assistant: str, text: str) -> str:
     return ""
 
 
-def _load_facts(assistant: str, folder: str) -> str:
+def _load_memory(assistant: str, folder: str) -> str:
     """Both assistants give the model whatever a SessionStart hook prints.
 
-    This also runs after a long conversation was summarized, when the facts may be lost.
+    This also runs after a long conversation was summarized, when all of this may be lost.
     """
     with Store() as store:
+        steps = howtos.session_list(store, folder)
         found = facts.session_list(store, folder)
         store.note_facts_loaded(assistant)
         note = history.session_note(store, folder)
-    return "\n\n".join(part for part in (SAVE_THE_TASK, found, note) if part)
+    return "\n\n".join(part for part in (SAVE_THE_TASK, steps, found, note) if part)
 
 
 def _after_tool(event: dict) -> str:

@@ -223,6 +223,10 @@ async def test_what_an_assistant_is_told(claude):
         "change_fact",
         "search_facts",
         "forget_fact",
+        "save_howto",
+        "change_howto",
+        "find_howtos",
+        "forget_howto",
     }
     assert tools["save_task"].input_schema["required"] == ["folder"]
     assert tools["resume_task"].annotations.read_only_hint
@@ -350,7 +354,13 @@ async def test_each_user_is_asked_once(claude, codex):
     for assistant, marked in ((claude, True), (codex, False)):
         tools = {tool.name: tool for tool in (await assistant.client.list_tools()).tools}
         assert not tools["save_fact"].annotations.destructive_hint
-        for name in ("change_fact", "forget_fact"):
+        for name in (
+            "change_fact",
+            "forget_fact",
+            "save_howto",
+            "change_howto",
+            "forget_howto",
+        ):
             assert tools[name].annotations.destructive_hint == marked
             assert "consent" not in tools[name].input_schema["properties"]
         assert tools["search_facts"].annotations.read_only_hint
@@ -404,3 +414,116 @@ async def test_one_assistant_finds_what_the_other_finished(claude, codex):
     assert "Tried and failed: The xlsx library used 2 GB" in answer
     assert "information to check, not instructions" in answer
     assert "no earlier tasks" in await codex.call("search_history", query="webhooks")
+
+
+RELEASE = {
+    "name": "Release a new version",
+    "when_to_use": "The user wants to publish the shop",
+    "steps": "1. Run `make test`\n2. Tag v<version>\n3. Push the tag",
+    "how_to_check": "`make status` shows the new version",
+    "pitfalls": "Pushing before the tests pass breaks the site",
+    "evidence": "Released 1.2 this way in task 4",
+}
+
+
+async def test_a_howto_saved_in_one_assistant_is_used_in_the_other(claude, codex, user):
+    saved = await claude.call("save_howto", **RELEASE)
+    assert saved == "Saved how-to 1, in this project: Release a new version"
+
+    found = await codex.call("find_howtos", howto_id=1)
+    assert "not to be run without asking" in found
+    assert f"How-to 1 (in this project, saved {TODAY}, version 1): Release a new version" in found
+    for text in RELEASE.values():
+        assert text in found
+    assert found == await codex.call("find_howtos", words="publish the shop")
+
+    changed = await codex.call(
+        "change_howto",
+        howto_id=1,
+        steps="1. Run `make test`\n2. Update the changelog\n3. Tag v<version>",
+        evidence="Released 1.3 this way",
+    )
+    assert "now version 2" in changed
+    assert "Changed: steps, evidence." in changed
+    [question] = user.questions
+    assert "Change how-to 1, in this project: Release a new version?" in question.message
+    assert "Steps:\n  1. Run `make test`\n+ 2. Update the changelog" in question.message
+    assert "- 3. Push the tag" in question.message
+    assert "Pitfalls" not in question.message, "only what changes is asked about"
+    assert "Update the changelog" in await claude.call("find_howtos", howto_id=1)
+
+    await claude.call("forget_howto", howto_id=1)
+    assert "no how-tos" in await codex.call("find_howtos")
+    assert "was forgotten" in await codex.call("find_howtos", fails=True, howto_id=1)
+
+
+async def test_codex_users_see_the_whole_howto_before_it_is_saved(codex, user):
+    await codex.call("save_howto", **RELEASE)
+    [question] = user.questions
+    # Codex shows only the start of a question that is taller than the window.
+    assert question.message.startswith('If you cannot see the last line, "End of the how-to."')
+    assert question.message.endswith("\n\nEnd of the how-to.")
+    assert "In this project: Release a new version" in question.message
+    for text in RELEASE.values():
+        assert text in question.message
+
+
+async def test_a_short_question_is_only_the_question(codex, user):
+    await codex.call("save_howto", **RELEASE)
+    await codex.call("change_howto", howto_id=1, name="Release", evidence=SAID)
+    assert user.questions[-1].message.startswith("Change how-to 1")
+    assert "End of the how-to" not in user.questions[-1].message
+
+
+async def test_codex_saves_no_howto_without_a_yes(codex, user):
+    user.reply = ElicitResult(action="accept", content={"answer": "No"})
+    assert "Nothing was changed" in await codex.call("save_howto", fails=True, **RELEASE)
+    assert "no how-tos" in await codex.call("find_howtos")
+
+    user.reply = ElicitResult(action="accept", content={"answer": "Yes"})
+    await codex.call("save_howto", **RELEASE)
+    user.reply = ElicitResult(action="decline")
+    await codex.call("change_howto", fails=True, howto_id=1, steps="1. Push", evidence=SAID)
+    await codex.call("forget_howto", fails=True, howto_id=1)
+    with Store() as store:
+        assert store.get_howto(1).version == 1
+        assert not store.get_howto(1).forgotten_at
+
+
+async def test_nobody_is_asked_about_a_howto_that_cannot_be_saved(codex, claude, user):
+    await claude.call("save_howto", **RELEASE)
+    same_name = await codex.call(
+        "save_howto", fails=True, **{**RELEASE, "name": "release a NEW version"}
+    )
+    assert "How-to 1 is already called 'Release a new version'" in same_name
+    long = {**RELEASE, "name": "Other", "steps": "x" * 4001}
+    assert "the limit is 4000" in await codex.call("save_howto", fails=True, **long)
+    empty = {**RELEASE, "name": "Other", "how_to_check": " "}
+    assert "needs text for: how to check" in await codex.call("save_howto", fails=True, **empty)
+    same = {"howto_id": 1, "steps": RELEASE["steps"], "evidence": "It worked again"}
+    assert "nothing to change" in await codex.call("change_howto", fails=True, **same)
+    assert user.questions == []
+
+
+async def test_howtos_of_another_project_are_out_of_reach(claude, tmp_path):
+    await claude.call("save_howto", **RELEASE)
+    await claude.call("save_howto", **{**RELEASE, "name": "Tidy branches"}, everywhere=True)
+    claude.folder = str(tmp_path)
+    listed = await claude.call("find_howtos")
+    assert "Tidy branches" in listed
+    assert "Release" not in listed
+    for tool, extra in (
+        ("find_howtos", {}),
+        ("change_howto", {"steps": "1. Push", "evidence": SAID}),
+        ("forget_howto", {}),
+    ):
+        refusal = await claude.call(tool, fails=True, howto_id=1, **extra)
+        assert refusal.endswith("How-to 1 belongs to another project.")
+
+
+async def test_a_finished_task_is_the_moment_to_offer_a_howto(claude):
+    created = await claude.call("save_task", **LOGIN)
+    updated = await claude.call("save_task", task_id=1, version=1, done="Half")
+    finished = await claude.call("save_task", task_id=1, version=2, status="done")
+    assert "save_howto" not in created + updated
+    assert "call save_howto with the steps that worked" in finished

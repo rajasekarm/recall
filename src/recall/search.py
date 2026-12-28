@@ -1,11 +1,14 @@
-"""How a search is ranked, for tasks and for facts: exact matches first, then meaning."""
+"""How a search is ranked, for all kinds of memory: exact matches first, then meaning."""
 
 import re
+import sqlite3
 from collections.abc import Callable, Iterable
+from contextlib import closing
 from dataclasses import dataclass
+from functools import cache
 
 from recall import embedding
-from recall.store import RecallError, Store
+from recall.store import RecallError, Store, word_query
 
 # Up to this distance, something is called a match. No distance separates right from wrong:
 # a question in other words can be as far from its answer as from something unrelated. So what
@@ -31,6 +34,14 @@ class Ranking:
 
     matches: list[int]
     others: list[int]
+
+
+@dataclass(frozen=True)
+class Text:
+    """What to search in. `more` is only compared by its words, not by its meaning."""
+
+    meaning: str
+    more: str = ""
 
 
 def model(store: Store) -> embedding.Embedder | None:
@@ -84,3 +95,64 @@ def rank(
     # Something without a vector was found by a word, and there is no distance to doubt it.
     matches = [each for each in ranked if each in exact or distances.get(each, 0) <= CLOSE]
     return Ranking(matches, [each for each in ranked if each not in matches])
+
+
+# Facts and how-tos are indexed in memory for each search. A project has tens of them, not
+# thousands, so this is quick, and a deleted one leaves nothing behind in a second place.
+def among(store: Store, texts: dict[int, Text], query: str, common: Iterable[str] = ()) -> Ranking:
+    """Order these texts by how well they fit the query."""
+    embedder = model(store)
+    distances = {}
+    if embedder:
+        wanted = embedder.embed(query)
+        distances = {
+            each: _distance(wanted, _vector(embedder, text.meaning)) for each, text in texts.items()
+        }
+    with closing(_word_index(texts)) as index:
+        return rank(
+            query,
+            lambda some, every_word: _match(index, some, every_word),
+            distances,
+            len(texts),
+            common,
+        )
+
+
+def sharing_a_word(texts: dict[int, Text], text: str, common: Iterable[str] = ()) -> list[int]:
+    """Ids of the texts that share a word with `text`, the best first, without the model."""
+    with closing(_word_index(texts)) as index:
+        return _match(index, words(text, common), False)
+
+
+def _word_index(texts: dict[int, Text]) -> sqlite3.Connection:
+    index = sqlite3.connect(":memory:", isolation_level=None)
+    index.execute("CREATE VIRTUAL TABLE all_words USING fts5(text, tokenize = 'porter unicode61')")
+    index.executemany(
+        "INSERT INTO all_words (rowid, text) VALUES (?, ?)",
+        [(each, f"{text.meaning}\n{text.more}") for each, text in texts.items()],
+    )
+    return index
+
+
+def _match(index: sqlite3.Connection, words: list[str], every_word: bool) -> list[int]:
+    if not words:
+        return []
+    rows = index.execute(
+        "SELECT rowid FROM all_words WHERE all_words MATCH ? ORDER BY bm25(all_words), rowid",
+        (word_query(words, every_word),),
+    )
+    return [row[0] for row in rows]
+
+
+@cache
+def _vector(embedder: embedding.Embedder, text: str) -> bytes:
+    """About 5 milliseconds the first time, so the first search in a session is the slowest."""
+    return embedder.embed(text)
+
+
+def _distance(one: bytes, other: bytes) -> float:
+    """The same cosine distance that sqlite-vec gives."""
+    import numpy
+
+    a, b = (numpy.frombuffer(each, numpy.float32) for each in (one, other))
+    return 1 - float(a @ b / (numpy.linalg.norm(a) * numpy.linalg.norm(b)))

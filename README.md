@@ -1,8 +1,8 @@
 # Recall
 
 Recall is a memory that Claude Code and Codex share. You can stop a coding task in one and
-continue it in the other, tell either one a fact that both will know from then on, and ask how
-an earlier task was solved.
+continue it in the other, tell either one a fact that both will know from then on, ask how an
+earlier task was solved, and have either one repeat the steps that worked.
 
 ## Installing it
 
@@ -21,7 +21,9 @@ Two things are left for you:
 
 - **Restart** any open Claude Code or Codex session. After an update, an open session keeps
   working with the older version until you restart it. If an update changes too much for that,
-  Recall's tools stop in that session and say that you need to restart it.
+  Recall's tools stop in that session and say that you need to restart it. Codex can keep the
+  older version running after you close it. When no Codex session is working, run
+  `codex app-server daemon restart`.
 - **In Codex, trust Recall's hooks.** Codex asks about all new hooks when it starts, or you
   can type `/hooks`. Until you do, handoffs work, but Codex sessions are not logged and do not
   start with your facts. An update can add a hook, and then Codex asks about the new one.
@@ -32,9 +34,9 @@ Two things are left for you:
 | What | Claude Code | Codex |
 | --- | --- | --- |
 | Tools | `~/.claude.json` | `~/.codex/config.toml` |
-| Hooks for the work log, facts and reminders | `~/.claude/settings.json` | `~/.codex/hooks.json` |
+| Hooks for the work log, facts, how-tos and reminders | `~/.claude/settings.json` | `~/.codex/hooks.json` |
 | Permission to save, resume and search without asking | `~/.claude/settings.json` | not needed |
-| Links to the three skills | `~/.claude/skills/` | `~/.agents/skills/` |
+| Links to the four skills | `~/.claude/skills/` | `~/.agents/skills/` |
 
 It changes only Recall's own entries. Before it changes a hooks or settings file, it keeps a
 copy in `~/.recall/backups/`. Under `permissions` in `~/.claude/settings.json`, the
@@ -105,6 +107,31 @@ something. You can also ask, such as "how did we fix the database lock?", or run
   from IBM. It is made for English. If it is missing, search still compares words.
 - **It searches this project** unless you ask for all of them.
 
+## Repeating what worked
+
+A how-to is the steps of work that comes back, such as a release or adding one more payment
+provider. Say "remember how we did this" after some work, or run `/recall-howto` in Claude Code or
+`$recall-howto` in Codex. When a task is finished, Recall also reminds the assistant to offer one if
+the steps will be repeated.
+
+- **Each one has** a name, when to use it, the steps, how to check that it worked, the pitfalls,
+  and the evidence that it worked before.
+- **Saving, changing and forgetting take your yes.** You see the steps first. A wrong fact
+  misleads, but a wrong how-to is carried out. Codex cuts a question that is taller than its
+  window, so a long one says what its last line must be.
+- **New sessions start with the names** and when to use them, up to about 400 tokens. The
+  steps are read when the work fits.
+- **Approving a how-to is not approval to run it.** The assistant is told to still ask before a
+  step that cannot be undone or that others will see. That is an instruction, not a lock.
+- **A corrected how-to keeps its old version.** `recall howto 3` shows both.
+- **A how-to is for one project** unless you say that it works in all of them.
+
+If a script can do the whole job, a script is better. A how-to is for work that needs judgment
+between the steps.
+
+To save how-tos in Claude Code without a prompt, move `mcp__recall__save_howto` from `ask` to
+`allow` in `~/.claude/settings.json`. Codex always asks.
+
 ## Seeing what is saved
 
 | Command | What it does |
@@ -115,6 +142,8 @@ something. You can also ask, such as "how did we fix the database lock?", or run
 | `recall delete 3` | Deletes task 3 for good |
 | `recall facts` | Lists what both assistants know in this project. Add `--all` for every project and forgotten facts |
 | `recall fact 3` | Shows fact 3, its evidence, and what it said before. Add `--delete` to delete it for good |
+| `recall howtos` | Lists the how-tos you can use in this project. Add `--all` for every project and forgotten ones |
+| `recall howto 3` | Shows how-to 3 and what it said before. Add `--delete` to delete it for good |
 | `recall checks` | Shows how often a resumed record was correct, incomplete or wrong |
 | `recall log` | Shows the latest logged prompts and replies of this project |
 | `recall log --delete` | Deletes the whole log of this project |
@@ -141,9 +170,9 @@ other programs may use it.
 
 ## Where your data goes
 
-Your tasks and facts are kept in `~/.recall/recall.db` on this machine. Resuming a task sends
-its record to the company behind that assistant, starting a session sends the facts, and
-searching sends the tasks it finds. The search model itself sends nothing.
+Your tasks, facts and how-tos are kept in `~/.recall/recall.db` on this machine. Resuming a task
+sends its record to the company behind that assistant, starting a session sends the facts and the
+names of how-tos, and searching or reading sends what it finds. The search model itself sends nothing.
 
 ## Working on Recall
 

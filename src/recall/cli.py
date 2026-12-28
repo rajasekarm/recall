@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
-from recall import __version__, doctor, facts, git, handoff, history, hook, install
+from recall import __version__, doctor, facts, git, handoff, history, hook, howtos, install
 from recall.handoff import ASSISTANTS
 from recall.store import RecallError, Store, default_path
 
@@ -16,7 +16,7 @@ from recall.store import RecallError, Store, default_path
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="recall",
-        description="Memory shared by Claude Code and Codex: tasks and lasting facts.",
+        description="Memory shared by Claude Code and Codex: tasks, lasting facts and how-tos.",
     )
     parser.add_argument("--version", action="version", version=f"recall {__version__}")
     commands = parser.add_subparsers(title="commands", metavar="<command>")
@@ -49,6 +49,15 @@ def build_parser() -> argparse.ArgumentParser:
     fact.add_argument("--delete", action="store_true", help="delete it for good instead")
     fact.set_defaults(run=run_fact)
 
+    steps = commands.add_parser("howtos", help="list the steps saved for repeated work")
+    steps.add_argument("--all", action="store_true", help="every project, with forgotten ones")
+    steps.set_defaults(run=run_howtos)
+
+    howto = commands.add_parser("howto", help="show one how-to and what it said before")
+    howto.add_argument("howto_id", type=int)
+    howto.add_argument("--delete", action="store_true", help="delete it for good instead")
+    howto.set_defaults(run=run_howto)
+
     checks = commands.add_parser("checks", help="show how often resumed records were right")
     checks.set_defaults(run=run_checks)
 
@@ -69,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     remove = commands.add_parser("uninstall", help="undo the install, but keep your data")
     remove.add_argument(
-        "--delete-data", action="store_true", help="delete all tasks, facts and logs too"
+        "--delete-data", action="store_true", help="delete all tasks, facts, how-tos and logs too"
     )
     remove.add_argument("--yes", action="store_true", help="do not ask first")
     remove.set_defaults(run=run_uninstall)
@@ -175,6 +184,47 @@ def run_fact(options: argparse.Namespace) -> int:
     return 0
 
 
+def run_howtos(options: argparse.Namespace) -> int:
+    with Store() as store:
+        if options.all:
+            found = store.all_howtos()
+        else:
+            found = store.list_howtos(git.locate(Path.cwd()).project)
+    if not found:
+        print('No how-tos yet. After some work, say "remember how we did this".')
+    heading = None
+    for howto in found:
+        place = howto.project or "Every project"
+        if place != heading:
+            heading = place
+            print(heading)
+        notes = [f"forgotten {facts.day(howto.forgotten_at)}"] if howto.forgotten_at else []
+        print(howtos.line(howto, *notes))
+    return 0
+
+
+def run_howto(options: argparse.Namespace) -> int:
+    with Store() as store:
+        howto = store.get_howto(options.howto_id)
+        old = store.old_howtos(howto.id)
+        if options.delete:
+            store.delete_howto(howto.id)
+            print(f"Deleted how-to {howto.id} and everything it said before.")
+            return 0
+    print(howtos.record(howto))
+    print(f"For: {howto.project or 'every project'}")
+    print(f"Saved by {handoff.assistant_name(howto.assistant)} {handoff.age(howto.updated_at)}")
+    if howto.forgotten_at:
+        print(f"Forgotten {facts.day(howto.forgotten_at)}")
+    until = howto.updated_at
+    for each in old:
+        who = handoff.assistant_name(each.assistant)
+        dates = f"{facts.day(each.saved_at)} to {facts.day(until)}"
+        print(f"\n--- Version {each.version}, {dates}, by {who}\n{howtos.record(each)}")
+        until = each.saved_at
+    return 0
+
+
 def run_checks(options: argparse.Namespace) -> int:
     with Store() as store:
         checks = store.list_checks()
@@ -233,6 +283,11 @@ def run_install(options: argparse.Namespace) -> int:
         print("\nSome steps were not done. See the lines above.")
     print("\nRestart any open Claude Code or Codex session, so that it uses this version.")
     if install.find_command("codex"):
+        # Codex 0.180.0 does. Restarting it here could interrupt work that is still running.
+        print(
+            "Codex can keep the older version running after you close it. When no Codex session is"
+        )
+        print("working, run: codex app-server daemon restart")
         print("In Codex, type /hooks and trust Recall's hooks. Until then, Codex")
         print(
             "logs nothing and does not start with your facts. After an update, it asks again only"
@@ -240,7 +295,8 @@ def run_install(options: argparse.Namespace) -> int:
         print("about new hooks.")
     if shutil.which("recall") is None:
         print("To use recall in the terminal, run `uv tool update-shell` and open a new one.")
-    print("Claude Code now saves tasks and facts without asking, but asks before changing a fact.")
+    print("Claude Code now saves tasks and facts without asking. It asks before it changes a fact,")
+    print("and before it saves or changes a how-to.")
     print("To undo all of this: recall uninstall")
     return 1 if report.problems else 0
 
@@ -257,7 +313,11 @@ def run_uninstall(options: argparse.Namespace) -> int:
     if options.delete_data and not options.yes:
         with Store() as store:
             tasks, known = len(store.list_tasks(include_done=True)), len(store.all_facts())
-        question = f"Delete {tasks} tasks, {known} facts and the whole log for good? [y/N] "
+            steps = len(store.all_howtos())
+        question = (
+            f"Delete {tasks} tasks, {known} facts, {steps} how-tos and the whole log for good? "
+            "[y/N] "
+        )
         if input(question).strip().lower() not in ("y", "yes"):
             print("Nothing was changed.")
             return 1
@@ -265,9 +325,9 @@ def run_uninstall(options: argparse.Namespace) -> int:
     print("\n".join(report.lines))
     if options.delete_data:
         install.delete_data()
-        print("Deleted all tasks, facts and logs.")
+        print("Deleted all tasks, facts, how-tos and logs.")
     else:
-        print(f"Your tasks and facts are still in {default_path().parent}.")
+        print(f"Your tasks, facts and how-tos are still in {default_path().parent}.")
     if report.problems:
         print("Some steps were not done, so the recall command was kept.")
         return 1

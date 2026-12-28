@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from recall import git, worklog
+from recall import git, howtos, worklog
 from recall.store import LOG_DAYS, Location, LogEntry, StaleTask, Store, Task, now
 
 ASSISTANTS = {"claude-code": "Claude Code", "codex": "Codex"}
@@ -54,6 +54,8 @@ def save(
     if session:
         store.link_session(session, task)
     lines.append(f"Use task_id {task.id} and version {task.version} for the next update.")
+    if given.get("status") == "done":
+        lines.append(f"\n{howtos.OFFER}")
     if problem:
         lines.append(f"The state of the files was not recorded: {problem}")
     if task_id is None:

@@ -54,8 +54,15 @@ def test_both_assistants_are_connected(home):
             "mcp__recall__search_history",
             "mcp__recall__search_facts",
             "mcp__recall__save_fact",
+            "mcp__recall__find_howtos",
         ],
-        "ask": ["mcp__recall__change_fact", "mcp__recall__forget_fact"],
+        "ask": [
+            "mcp__recall__change_fact",
+            "mcp__recall__forget_fact",
+            "mcp__recall__save_howto",
+            "mcp__recall__change_howto",
+            "mcp__recall__forget_howto",
+        ],
     }
     hooks = read(home / ".codex/hooks.json")
     assert set(hooks["hooks"]) == {"SessionStart", "UserPromptSubmit", "Stop"}

@@ -17,7 +17,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from recall import __version__, facts, handoff, history
+from recall import __version__, facts, handoff, history, howtos
 from recall.store import OutdatedRecall, RecallError, StaleTask, Store
 
 # Codex may only look at the first 512 characters, so the essentials come first.
@@ -48,6 +48,12 @@ it, and call save_fact only after a yes. Do not ask about what the code or its d
 - To correct a fact, call change_fact. Do not save a second one that disagrees.
 - If you were not shown any facts from Recall in this session, call search_facts before you \
 start on a task.
+
+How-tos are the steps of work that will be repeated, such as a release.
+- When the work fits a how-to, read it with find_howtos before you start, and follow it.
+- When the user asks you to remember how something is done, or you finish work that they will \
+repeat, call save_howto. The user is asked to approve it.
+- If a step failed or was missing, call change_howto after the work is done.
 """
 
 Folder = Annotated[str, Field(description="Full path of the folder you are working in")]
@@ -62,6 +68,35 @@ Evidence = Annotated[
     ),
 ]
 
+HowtoName = Annotated[
+    str, Field(description="What it does, in a few words, such as: Release a new version")
+]
+WhenToUse = Annotated[
+    str, Field(description="One sentence that tells a later session when this fits")
+]
+Steps = Annotated[
+    str,
+    Field(
+        description="Numbered steps in order, with exact commands and files, short enough for the "
+        "user to check: about ten lines. Only steps that really worked, and a placeholder such as "
+        "<version> for what differs each time"
+    ),
+]
+HowToCheck = Annotated[
+    str, Field(description="What shows that it worked: a command and what it should print")
+]
+Pitfalls = Annotated[
+    str, Field(description="What goes wrong or was tried and failed, and what to do instead")
+]
+HowtoEvidence = Annotated[
+    str,
+    Field(
+        description="When these steps worked, in a few words: the task and the result that was "
+        "seen, or what the user said. Never a guess"
+    ),
+]
+HowtoId = Annotated[int, Field(description="The number of the how-to")]
+
 
 class Consent(BaseModel):
     """The form that Codex shows. It has to have a field, because Codex can answer an empty
@@ -72,7 +107,8 @@ class Consent(BaseModel):
 
 def build_server(assistant: str) -> MCPServer:
     # A new fact is saved without a prompt, but one that is there already is only changed or
-    # forgotten with the user's yes. Claude Code asks because of a rule that the installer adds.
+    # forgotten with the user's yes. A how-to also needs a yes when it is new, because a wrong
+    # one is carried out. Claude Code asks because of a rule that the installer adds.
     # Codex asks about tools marked as destructive, but its automatic reviewer may answer in the
     # user's place. So in Codex, Recall asks by itself with a form, which Codex always leaves to
     # the user, and the mark is off so that nobody is asked twice.
@@ -96,6 +132,66 @@ def build_server(assistant: str) -> MCPServer:
             return Consent(answer="Yes")
         with _store() as store:
             return Elicit(facts.forget_question(store, folder, fact_id), Consent)
+
+    def may_save_howto(
+        folder: str,
+        name: str,
+        when_to_use: str,
+        steps: str,
+        how_to_check: str,
+        evidence: str,
+        pitfalls: str,
+        everywhere: bool,
+    ) -> Consent | Elicit[Consent]:
+        if not asks_itself:
+            return Consent(answer="Yes")
+        with _store() as store:
+            question = howtos.save_question(
+                store,
+                folder,
+                everywhere,
+                name=name,
+                when_to_use=when_to_use,
+                steps=steps,
+                how_to_check=how_to_check,
+                evidence=evidence,
+                pitfalls=pitfalls,
+            )
+        return Elicit(question, Consent)
+
+    def may_change_howto(
+        folder: str,
+        howto_id: int,
+        evidence: str,
+        name: str | None,
+        when_to_use: str | None,
+        steps: str | None,
+        how_to_check: str | None,
+        pitfalls: str | None,
+        everywhere: bool | None,
+    ) -> Consent | Elicit[Consent]:
+        if not asks_itself:
+            return Consent(answer="Yes")
+        with _store() as store:
+            question = howtos.change_question(
+                store,
+                folder,
+                howto_id,
+                everywhere,
+                name=name,
+                when_to_use=when_to_use,
+                steps=steps,
+                how_to_check=how_to_check,
+                pitfalls=pitfalls,
+                evidence=evidence,
+            )
+        return Elicit(question, Consent)
+
+    def may_forget_howto(folder: str, howto_id: int) -> Consent | Elicit[Consent]:
+        if not asks_itself:
+            return Consent(answer="Yes")
+        with _store() as store:
+            return Elicit(howtos.forget_question(store, folder, howto_id), Consent)
 
     server = MCPServer("recall", instructions=INSTRUCTIONS, version=__version__)
 
@@ -313,6 +409,132 @@ def build_server(assistant: str) -> MCPServer:
         with _store() as store:
             return facts.forget(store, folder, fact_id)
 
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(
+            title="Remember how to do something",
+            destructive_hint=not asks_itself,
+            open_world_hint=False,
+        ),
+    )
+    def save_howto(
+        folder: Folder,
+        consent: Annotated[ElicitationResult[Consent], Resolve(may_save_howto)],
+        name: HowtoName,
+        when_to_use: WhenToUse,
+        steps: Steps,
+        how_to_check: HowToCheck,
+        evidence: HowtoEvidence,
+        pitfalls: Pitfalls = "",
+        everywhere: Annotated[
+            bool,
+            Field(description="True only if it works in all the user's projects, not just this"),
+        ] = False,
+    ) -> str:
+        """Remember the steps of work that will be repeated, for Claude Code and Codex.
+
+        Call this when the user asks you to remember how something is done, or right after work
+        that they will repeat. The user is asked to approve it, so do not ask separately. Not for
+        one-off work, or for steps that a script or document in the project already gives. Do not
+        put passwords or keys in it, only where they are kept.
+        """
+        _require_yes(consent)
+        with _store() as store:
+            return howtos.save(
+                store,
+                assistant,
+                folder,
+                everywhere,
+                name=name,
+                when_to_use=when_to_use,
+                steps=steps,
+                how_to_check=how_to_check,
+                evidence=evidence,
+                pitfalls=pitfalls,
+            )
+
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(
+            title="Change a how-to", destructive_hint=not asks_itself, open_world_hint=False
+        ),
+    )
+    def change_howto(
+        folder: Folder,
+        consent: Annotated[ElicitationResult[Consent], Resolve(may_change_howto)],
+        howto_id: HowtoId,
+        evidence: HowtoEvidence,
+        name: HowtoName | None = None,
+        when_to_use: WhenToUse | None = None,
+        steps: Steps | None = None,
+        how_to_check: HowToCheck | None = None,
+        pitfalls: Pitfalls | None = None,
+        everywhere: Annotated[
+            bool | None,
+            Field(description="Only to change where it is used: true for all projects"),
+        ] = None,
+    ) -> str:
+        """Correct a saved how-to, when a step failed, changed or was missing.
+
+        The user is asked to approve it. Fields you leave out keep their text. A field you send
+        replaces the old text, so read the how-to first and send all of that field. Recall keeps
+        the old version.
+        """
+        _require_yes(consent)
+        with _store() as store:
+            return howtos.change(
+                store,
+                assistant,
+                folder,
+                howto_id,
+                everywhere,
+                name=name,
+                when_to_use=when_to_use,
+                steps=steps,
+                how_to_check=how_to_check,
+                pitfalls=pitfalls,
+                evidence=evidence,
+            )
+
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(
+            title="Find how-tos", read_only_hint=True, open_world_hint=False
+        ),
+    )
+    def find_howtos(
+        folder: Folder,
+        howto_id: Annotated[
+            int | None, Field(description="Read this one in full, if you know its number")
+        ] = None,
+        words: Annotated[
+            str, Field(description="Otherwise, what you want to do. Leave both out to list all")
+        ] = "",
+    ) -> str:
+        """Read the saved steps for work that was done before, such as a release.
+
+        Use it before you start on work that a how-to may cover, and when the user asks how
+        something is done here. It says so when nothing clearly fits.
+        """
+        with _store() as store:
+            return howtos.find(store, folder, howto_id, words)
+
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(
+            title="Forget a how-to", destructive_hint=not asks_itself, open_world_hint=False
+        ),
+    )
+    def forget_howto(
+        folder: Folder,
+        consent: Annotated[ElicitationResult[Consent], Resolve(may_forget_howto)],
+        howto_id: HowtoId,
+    ) -> str:
+        """Stop using a how-to that is no longer right. Only call this when the user agreed."""
+        _require_yes(consent)
+        with _store() as store:
+            return howtos.forget(store, folder, howto_id)
+
     return server
 
 
@@ -346,10 +568,13 @@ def _store() -> Iterator[Store]:
         raise ToolError(handoff.explain_stale(error)) from error
     except OutdatedRecall as error:
         # This process started before an update, and the assistant keeps it until it is closed.
+        # Codex has a background program that can keep it even longer.
         raise ToolError(
             "Recall was updated while this session was open, and its tools cannot work here any "
             "more. Nothing was saved or read. Tell the user to restart this session: close it, "
-            "then open it again. Recall does not have to be installed again. Do not retry."
+            "then open it again. If that does not help in Codex, they can run `codex app-server "
+            "daemon restart` while no Codex session is working. Recall does not have to be "
+            "installed again. Do not retry."
         ) from error
     except (RecallError, sqlite3.Error, OSError) as error:
         raise ToolError(str(error)) from error
