@@ -3,6 +3,9 @@
 The rule to save is given once, when a session starts, and is easily forgotten by the time there
 is something to save. So Recall watches the files, and speaks up at the moment work happens.
 Only Claude Code needs this. Codex saves without it.
+
+The same hook also notes which task a session works on, because Claude Code does not tell the tools
+which session called them. Codex does.
 """
 
 import json
@@ -72,6 +75,7 @@ def _note_record(store: Store, session: str, event: dict) -> None:
         task_id = int(found[1])
     else:
         return  # A list to choose from, or a finished task that was only looked up.
+    store.link_session(session, store.get_task(task_id), resumed=event["tool_name"] == RESUME_TOOL)
     location = git.locate(given["folder"])
     state = _state(location)
     with store.progress(session, location) as progress:

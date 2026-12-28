@@ -100,6 +100,15 @@ async def test_a_handoff_from_claude_to_codex_and_back(claude, codex, repo):
     assert "Git shows no changes" in notes
 
 
+async def test_codex_tells_which_session_works_on_a_task(codex, store):
+    """The real Codex sends this with every call, and its hooks get the same id."""
+    arguments = {"folder": codex.folder, **LOGIN}
+    await codex.client.call_tool("save_task", arguments, meta={"sessionId": "s1"})
+    await codex.client.call_tool("resume_task", {"folder": codex.folder}, meta={"sessionId": "s2"})
+    links = store.session_links(store.get_task(1).project)
+    assert [(link.session, link.kind) for link in links] == [("s1", "saved"), ("s2", "resumed")]
+
+
 async def test_failed_attempts_of_both_assistants_are_kept(claude, codex):
     await claude.call("save_task", **LOGIN, failed="Library X, because it is not async")
     await codex.call("save_task", task_id=1, version=1, failed="Library Y, because it is slow")

@@ -140,6 +140,17 @@ MIGRATIONS = [
         PRIMARY KEY (session, project)
     )
     """,
+    # When a session saved, finished or resumed a task. With this, the log of a task can be told
+    # from other chat on the same branch. See worklog.py.
+    """
+    CREATE TABLE session_links (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        session    TEXT NOT NULL,
+        task_id    INTEGER NOT NULL,
+        kind       TEXT NOT NULL CHECK (kind IN ('saved', 'finished', 'resumed')),
+        created_at TEXT NOT NULL
+    )
+    """,
 ]
 
 
@@ -204,6 +215,16 @@ class LogEntry:
     branch: str | None
     kind: str
     text: str
+    created_at: str
+
+
+@dataclass(frozen=True)
+class SessionLink:
+    """A session worked on a task at this moment. `kind` is saved, finished or resumed."""
+
+    session: str
+    task_id: int
+    kind: str
     created_at: str
 
 
@@ -412,6 +433,7 @@ class Store:
             if self.db.execute("DELETE FROM tasks WHERE id = ?", (task_id,)).rowcount == 0:
                 raise TaskNotFound(f"There is no task {task_id}.")
             self.db.execute("DELETE FROM checks WHERE task_id = ?", (task_id,))
+            self.db.execute("DELETE FROM session_links WHERE task_id = ?", (task_id,))
             self._remove_from_index(task_id)
 
     def tasks_to_index(self, project: str | None, model: str | None) -> list[Task]:
@@ -518,21 +540,32 @@ class Store:
             + (location.project,),
         )
 
-    def list_log(self, project: str, limit: int) -> list[LogEntry]:
-        """The latest entries of a project, oldest first."""
+    def list_log(self, project: str, limit: int | None = None) -> list[LogEntry]:
+        """The latest entries of a project, or all of them, oldest first."""
         rows = self.db.execute(
-            "SELECT * FROM log WHERE project = ? ORDER BY id DESC LIMIT ?", (project, limit)
+            "SELECT * FROM log WHERE project = ? ORDER BY id DESC LIMIT ?",
+            (project, -1 if limit is None else limit),
         ).fetchall()
         return [_from_row(LogEntry, row) for row in reversed(rows)]
 
-    def log_since(self, project: str, branch: str | None, since: str) -> list[LogEntry]:
-        """What was logged on one branch after a moment, oldest first."""
-        rows = self.db.execute(
-            # IS works like = but also matches when there is no branch.
-            "SELECT * FROM log WHERE project = ? AND branch IS ? AND created_at > ? ORDER BY id",
-            (project, branch, since),
+    def link_session(self, session: str, task: Task, resumed: bool = False) -> None:
+        """Note that a session just saved or resumed a task."""
+        kind = "resumed" if resumed else "finished" if task.status == "done" else "saved"
+        self.db.execute(
+            "INSERT INTO session_links (session, task_id, kind, created_at) VALUES (?, ?, ?, ?)",
+            (session, task.id, kind, now()),
         )
-        return [_from_row(LogEntry, row) for row in rows]
+
+    def session_links(self, project: str) -> list[SessionLink]:
+        """Which sessions worked on the tasks of a project, oldest first."""
+        rows = self.db.execute(
+            """
+            SELECT session_links.* FROM session_links JOIN tasks ON tasks.id = task_id
+            WHERE project = ? ORDER BY session_links.id
+            """,
+            (project,),
+        )
+        return [_from_row(SessionLink, row) for row in rows]
 
     def has_log(self, project: str, assistant: str) -> bool:
         found = self.db.execute(
@@ -714,6 +747,12 @@ class Store:
         # Look first, because even a DELETE that finds nothing has to wait for other writers.
         if self.db.execute("SELECT 1 FROM log WHERE created_at < ? LIMIT 1", limit).fetchone():
             self.db.execute("DELETE FROM log WHERE created_at < ?", limit)
+            # Without a log there is nothing left to tell apart.
+            self.db.execute(
+                "DELETE FROM session_links "
+                "WHERE created_at < ? AND session NOT IN (SELECT session FROM log)",
+                limit,
+            )
 
     @contextmanager
     def _transaction(self) -> Iterator[None]:
