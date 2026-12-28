@@ -1,8 +1,83 @@
 # Recall
 
-Recall is a memory that Claude Code and Codex share. You can stop a coding task in one and
-continue it in the other, tell either one a fact that both will know from then on, ask how an
-earlier task was solved, and have either one repeat the steps that worked.
+## What is Recall?
+
+Recall is a memory that Claude Code and Codex share. On its own, neither one knows what you did in
+the other. Recall keeps your tasks, facts and how-tos in one file on your machine, and both can read
+it and add to it.
+
+So if one of them runs out of tokens halfway through a task, you can continue in the other,
+without explaining it all again. [Install it](#installing-it) with one command.
+
+## What can you do with it?
+
+| You want to | Say, in either assistant |
+| --- | --- |
+| [Continue a task](#handing-over-a-task) that you started in the other one | "Continue the work from Recall" |
+| [Have both know a fact](#remembering-facts) from now on | "Remember that we use uv, not pip" |
+| [Find out how something was solved](#searching-earlier-tasks) | "How did we fix the database lock?" |
+| [Repeat steps that worked](#repeating-what-worked) | "Remember how we did this" |
+| [Take back a bad save](#handing-over-a-task) | "Go back to the earlier version of this task" |
+
+You can also [see, search and delete](#seeing-what-is-saved) everything in the terminal, with the
+`recall` command.
+
+## Which kinds of memory does it have?
+
+| Memory | What it holds | Example | How it gets there |
+| --- | --- | --- | --- |
+| **Working memory** | The task you are on: its goal, what is done, what is next, what failed | "The login fix is half done, and one test still fails" | The assistant saves it as it works |
+| **Task history** (episodic) | Earlier tasks, including what was tried and did not work | "The login bug was an expired cookie" | Every saved task becomes history |
+| **Facts** (semantic) | What is true, with evidence and dates | "Use uv, not pip" | You ask, or the assistant suggests it |
+| **How-tos** (procedural) | Steps that worked, how to check them, and the pitfalls | "How to add a payment provider" | You ask or the assistant offers, and you approve it |
+
+Behind these is a [work log](#the-work-log) of your prompts and the replies from the last 14 days.
+It fills in what happened after the last save, for example when a session stopped suddenly.
+
+## Architecture
+
+```
+Claude Code ──┬── MCP tools ──┐
+              └── hooks ──────┤
+                              │
+Codex ────────┬── MCP tools ──┼──► Recall's code ──► ~/.recall/recall.db
+              └── hooks ──────┤    (Python)          (SQLite)
+                              │
+You ───────────── terminal ───┘
+```
+
+There are three ways in, and all of them use the same code and the same file:
+
+| Way in | Who starts it | What it does |
+| --- | --- | --- |
+| **MCP tools** | The assistant, when it decides to | Save, resume, search, change and undo |
+| **Hooks** | The app, at fixed moments | Load your facts and the names of how-tos when a session starts, keep the work log, and remind Claude Code to save |
+| **`recall` command** | You | Show, search, undo and delete |
+
+Four skills, such as `/recall-resume`, tell the assistants how to use the tools.
+
+For example, this happens when you say "remember that we use uv":
+
+1. The assistant calls the MCP tool `save_fact`, with the fact and the evidence for it.
+2. A small Recall program on your machine receives the call. The assistant starts it by itself, and
+   it opens no network port.
+3. Recall hides common key formats and compares the fact with the ones you have. If one is close, the
+   assistant first has to check that they do not repeat or contradict each other.
+4. Recall writes the fact to SQLite, and the assistant tells you that it was saved.
+
+**Why it is built this way**
+
+- **The tools give no direct access to the database.** So Recall can look for duplicates, ask for
+  your yes and keep old versions, which an assistant that writes its own SQL could skip.
+- **Hooks do not depend on the assistant.** It can forget to call a tool, but the app runs the hooks
+  either way.
+- **SQLite needs no server.** Both assistants can use the file at once: many can read while one
+  writes, and a second writer waits its turn.
+- **Search runs on your machine.** It compares words, with SQLite's own search for tasks, and
+  meaning, with a small local model and [sqlite-vec](https://github.com/asg017/sqlite-vec).
+
+What an assistant reads from Recall does become part of its conversation. See
+[where your data goes](#where-your-data-goes).
 
 ## Installing it
 
@@ -45,7 +120,9 @@ move a line to the other list, and an update leaves it where you put it.
 
 </details>
 
-**Try a handoff**
+## Handing over a task
+
+To try it:
 
 1. In Claude Code, start a task that takes a few steps. It should save its progress by
    itself. To be sure of a complete record, run `/recall-handoff`.
@@ -174,6 +251,8 @@ To save how-tos in Claude Code without a prompt, move `mcp__recall__save_howto` 
 | `recall log --delete` | Deletes the whole log of this project |
 | `recall pause` | Stops logging this project. `recall unpause` starts it again |
 | `recall doctor` | Checks that the tools, hooks and skills still work in both assistants |
+
+## The work log
 
 The log keeps your prompts and the final reply to each one for 14 days. Common key and
 password formats are hidden before anything is saved, but this cannot catch every secret.
