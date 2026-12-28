@@ -184,8 +184,13 @@ def build_server(assistant: str) -> MCPServer:
         ] = None,
         more_log: Annotated[
             bool,
+            Field(description="Include older prompts and replies, if the first answer falls short"),
+        ] = False,
+        other_chat: Annotated[
+            bool,
             Field(
-                description="Include older prompts and replies, and chat of sessions without a task"
+                description="Never on the first call. Adds chat that is probably unrelated, for "
+                "when an earlier answer said some was left out and Git shows unexplained work"
             ),
         ] = False,
     ) -> str:
@@ -195,7 +200,9 @@ def build_server(assistant: str) -> MCPServer:
         against the code before you rely on it.
         """
         with _store() as store:
-            return handoff.resume(store, assistant, folder, task_id, more_log, _session(context))
+            return handoff.resume(
+                store, assistant, folder, task_id, more_log, _session(context), other_chat
+            )
 
     @server.tool(
         structured_output=False,

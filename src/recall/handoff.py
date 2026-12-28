@@ -13,6 +13,7 @@ MAX_FILES_LISTED = 50
 LOG_ENTRIES, LOG_CHARACTERS = 10, 12_000
 MORE_LOG_ENTRIES, MORE_LOG_CHARACTERS = 50, 40_000
 MAX_ENTRY_CHARACTERS = 2_000
+MAX_HINTS, MAX_HINT_CHARACTERS = 10, 200
 
 # Saved text may contain words copied from a web page or a file, so an assistant should
 # not obey it as if you had typed it.
@@ -73,6 +74,7 @@ def resume(
     task_id: int | None = None,
     more_log: bool = False,
     session: str | None = None,
+    other_chat: bool = False,
 ) -> str:
     """Return one task in full, or a list when it is not clear which one is meant."""
     location = git.locate(folder)
@@ -81,7 +83,7 @@ def resume(
         task_id = here[0].id
     if task_id is not None:
         task = store.get_task(task_id)
-        log = _log_report(store, assistant, task, more_log)
+        log = _log_report(store, assistant, task, more_log, other_chat)
         if session and task.status != "done":  # A finished one is only looked up.
             store.link_session(session, task, resumed=True)
         parts = [NOTES_LABEL, record(task), _git_report(task, location), log]
@@ -149,24 +151,41 @@ def _choice(heading: str, tasks: list[Task]) -> str:
     return "\n".join([heading, *map(summary, tasks), question])
 
 
-def _log_report(store: Store, assistant: str, task: Task, more: bool) -> str:
-    since = "" if more else task.updated_at
-    entries, unclear = worklog.about_task(store, assistant, task, since)
+def _log_report(store: Store, assistant: str, task: Task, more: bool, other_chat: bool) -> str:
+    log = worklog.about_task(store, assistant, task, "" if more else task.updated_at)
     parts = [
-        _show_log(entries, more)
-        if entries
+        _show_log(log.own, more)
+        if log.own
         else "Nothing was logged about this task after it was saved."
     ]
-    if unclear and more:
+    if hints := [entry for entry in log.perhaps if entry.kind == "prompt"]:
+        parts.append(_show_hints(hints))
+    if log.other and other_chat:
         heading = "Also said on this branch, by sessions without a task. It may be unrelated:"
-        parts.append(_show_log(unclear, more, heading))
-    elif unclear:
+        parts.append(_show_log(log.other, more, heading))
+    elif log.other:
         parts.append(
-            f"Left out: {len(unclear)} log entries from this branch, by sessions without a task. "
+            f"Left out: {len(log.other)} log entries from this branch, by sessions without a task. "
             "They are probably unrelated. Only if Git shows work that nothing above explains, set "
-            "more_log to see them."
+            "other_chat to see them."
         )
     return "\n\n".join(parts)
+
+
+def _show_hints(prompts: list[LogEntry]) -> str:
+    """Only the start of each prompt, because most of them are about the other task."""
+    heading = (
+        "The same session went on to another task, and then the user also said this. It is "
+        "probably about the other task, so use it only if it is clearly about this one:"
+    )
+    lines = []
+    for prompt in prompts[-MAX_HINTS:]:
+        text = " ".join(prompt.text.split())
+        cut = text[:MAX_HINT_CHARACTERS] + (" [...]" if len(text) > MAX_HINT_CHARACTERS else "")
+        lines.append(f"- {cut}")
+    if len(prompts) > len(lines):
+        heading = heading.removesuffix(":") + f" (the latest {len(lines)} of {len(prompts)}):"
+    return "\n".join([heading, *lines])
 
 
 def _show_log(
