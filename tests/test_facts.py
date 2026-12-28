@@ -269,7 +269,10 @@ def test_the_same_text_is_compared_only_with_another_place(store, tmp_path):
     here = str(tmp_path)
     store.add_fact(here, "codex", "Uses uv", SAID)
     save = partial(facts.save, store, "codex", here, "Uses uv", "uv.lock")
-    assert "Saved fact 1" in save(), "this only renews the evidence"
+    again = save()
+    assert again.startswith("Nothing new: this was remembered already, as Fact 1: Uses uv")
+    assert "Saved" not in again
+    assert store.get_fact(1).evidence == "uv.lock", "only the evidence is renewed"
 
     wider = save(everywhere=True)
     assert wider.startswith("NOT SAVED YET")

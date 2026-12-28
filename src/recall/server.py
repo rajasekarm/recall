@@ -55,10 +55,9 @@ start on a task.
 
 How-tos are the steps of work that will be repeated, such as a release.
 - When the work fits a how-to, read it with find_howtos before you start, and follow it.
-- When the user asks you to remember how something is done, or you finish work that they will \
-repeat, call save_howto. The user is asked to approve it, and has to know the result by then. So \
-first save the task as done and write your result to the user, then call it in the same turn.
-- If a step failed or was missing, call change_howto after the work is done.
+- When the user asks you to remember how something is done, call save_howto.
+- It is also worth it after work that they will repeat, and so is change_howto if a step failed \
+or was missing. For either one, {when_to_ask}
 """
 
 Folder = Annotated[str, Field(description="Full path of the folder you are working in")]
@@ -100,8 +99,7 @@ HowtoEvidence = Annotated[
         "seen, or what the user said. Never a guess"
     ),
 ]
-# Claude Code tends to ask before it writes its result, whatever it is told. It shows what a tool is
-# given, so this puts the result in the question itself.
+# The user should know how the work went when they judge the steps, wherever the question appears.
 Result = Annotated[
     str,
     Field(
@@ -135,6 +133,10 @@ def _ask(question: str) -> Elicit[Consent]:
             f"answer.\n\n{question}\n\n{LAST_LINE}"
         )
     return Elicit(question, Consent)
+
+
+def instructions(assistant: str) -> str:
+    return INSTRUCTIONS.format(when_to_ask=howtos.WHEN_TO_ASK[assistant])
 
 
 def build_server(assistant: str) -> MCPServer:
@@ -235,7 +237,7 @@ def build_server(assistant: str) -> MCPServer:
         with _store() as store:
             return _ask(howtos.forget_question(store, folder, howto_id))
 
-    server = MCPServer("recall", instructions=INSTRUCTIONS, version=__version__)
+    server = MCPServer("recall", instructions=instructions(assistant), version=__version__)
 
     @server.tool(
         structured_output=False,
@@ -552,6 +554,12 @@ def build_server(assistant: str) -> MCPServer:
             return facts.forget(store, folder, fact_id)
 
     @server.tool(
+        description=(
+            "Remember the steps of work that will be repeated, for Claude Code and Codex. "
+            + howtos.how_to_save(assistant)
+            + " Not for steps that a script or document in the project already gives. Do not put "
+            "passwords or keys in it, only where they are kept."
+        ),
         structured_output=False,
         annotations=ToolAnnotations(
             title="Remember how to do something",
@@ -574,14 +582,6 @@ def build_server(assistant: str) -> MCPServer:
             Field(description="True only if it works in all the user's projects, not just this"),
         ] = False,
     ) -> str:
-        """Remember the steps of work that will be repeated, for Claude Code and Codex.
-
-        Call this when the user asks you to remember how something is done, or right after work
-        that they will repeat. The user is asked to approve it, so do not ask separately, but write
-        your result to them first, and save the task as done. Call this last in the turn. Not for
-        one-off work, or for steps that a script or document in the project already gives. Do not
-        put passwords or keys in it, only where they are kept.
-        """
         _require_yes(consent)
         with _store() as store:
             return howtos.save(

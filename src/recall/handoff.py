@@ -89,7 +89,7 @@ def save(
         store.link_session(session, task)
     lines.append(f"Use task_id {task.id} and version {task.version} for the next update.")
     if given.get("status") == "done":
-        lines.append(f"\n{howtos.OFFER}")
+        lines.append(f"\n{howtos.offer(assistant)}")
     if problem:
         lines.append(f"The state of the files was not recorded: {problem}")
     if task_id is None:

@@ -35,11 +35,13 @@ wrong step does real harm. Save only what you saw working.
    - `evidence`: when it worked, such as the task and the result you saw. If the user told you
      the steps and nobody ran them yet, say that.
    - `everywhere`: only if it works in all the user's projects.
-4. If this follows finished work, save the task as done and write your result to the user first.
-   They cannot judge steps before they know whether those worked.
-5. Call `save_howto` last, in the same turn. Put what you finished and what the check showed in
-   `result`, because the user sees that with the question. This shows the user the steps and asks them to approve, so do not ask
-   separately. Never put passwords or keys in it, only where they are kept.
+4. If this was your own idea after finished work, let the user see your full result first:
+   - In Claude Code, end your result with one line that offers the how-to. Do step 5 when the user
+     says yes, not before.
+   - In Codex, write your result, then go on with step 5 in the same turn.
+5. Call `save_howto`. Put what you finished and what the check showed in `result`, because the user
+   sees that with the question. This shows them the steps and asks them to approve. Never put
+   passwords or keys in it, only where they are kept.
 
 ## Change or forget one
 

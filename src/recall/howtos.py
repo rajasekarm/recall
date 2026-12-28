@@ -24,28 +24,50 @@ LIST_HEADING = (
     "How-tos from Recall: steps that worked before, approved by the user. When the work fits one, "
     "read it with Recall's find_howtos and its howto_id before you start, and follow it."
 )
-HOW_TO_SAVE = (
-    "When the user wants you to remember how something is done, or you finish work of a kind that "
-    "comes back, such as a release, call Recall's save_howto with the steps that worked. Do that "
-    "last: save the task as done and write your result to the user first, then call it in the "
-    "same turn. Skip it for one-off work, which most tasks are."
-)
+# When to ask about steps that the assistant wants to save by itself. Claude Code writes its result
+# after its last tool call. If that call is a question, you are asked before you know how the work
+# went, and what it writes afterwards is mostly about your answer. So it offers in its result, and
+# only asks once you want it. Codex writes the result first, so it can ask in the same turn.
+WHEN_TO_ASK = {
+    "claude-code": (
+        "do not call it in the turn that did the work. End your full result with one line that "
+        "offers it, and call it when the user says yes."
+    ),
+    "codex": (
+        "do it last: save the task as done and write your result to the user first, then call it "
+        "in the same turn. That asks the user to approve it, so do not ask before."
+    ),
+}
+
+
+def how_to_save(assistant: str) -> str:
+    return (
+        "When the user asks you to remember how something is done, call Recall's save_howto with "
+        "the steps that worked. It is also worth it after work that comes back, such as "
+        f"a release. Then {WHEN_TO_ASK[assistant]} Skip it for one-off work, which "
+        "most tasks are."
+    )
+
+
 # Given with the steps. A how-to is carried out, so an old one can do more harm than an old fact.
 BEFORE_USE = (
     "The user approved these steps to be remembered, not to be run without asking. Before a step "
     "that cannot be undone or that other people will see, ask as you would without a how-to. "
     "The project may have changed since, so check that each step still fits. If one failed or was "
-    "missing, finish the work, then call change_howto with what worked."
+    "missing, finish the work with what does work. The how-to can be corrected after that."
 )
-# Given when a task is marked as done, because that is when the steps are known to work.
-OFFER = (
-    "Did this work follow steps that the user will repeat, such as a release or adding one more "
-    "of something? Then write your result to the user first, and after that, in the same turn, "
-    "call save_howto with the steps that worked, and what failed as pitfalls. The user is asked "
-    "to approve it, so do not ask separately. Skip this if a saved how-to, a script or a document "
-    "already covers it, and for one-off work, which most tasks are. If you followed a how-to and "
-    "it was not quite right, call change_howto."
-)
+
+
+def offer(assistant: str) -> str:
+    """Given when a task is marked as done, because that is when the steps are known to work."""
+    return (
+        "Did this work follow steps that the user will repeat, such as a release or adding one "
+        "more of something? Then they are worth a how-to: save_howto with the steps that worked, "
+        "and what failed as pitfalls. If you followed a how-to and it was not quite right, use "
+        f"change_howto. For either one, {WHEN_TO_ASK[assistant]} Skip this if a saved how-to, a "
+        "script or a document already covers it, and for one-off work, which most tasks are."
+    )
+
 
 _LABELS = {
     "name": "Name",
@@ -65,6 +87,12 @@ def save(store: Store, assistant: str, folder: str, everywhere: bool, **values: 
     known = store.list_howtos(here)
     howto = store.add_howto(None if everywhere else here, assistant, **values)
     answer = [f"Saved how-to {howto.id}, {_scope(howto)}: {howto.name}"]
+    if assistant == "claude-code":
+        # For when the user had already asked for it along with the work. See WHEN_TO_ASK.
+        answer.append(
+            "If you have not written your full result to the user yet, do that now, with the files "
+            "you changed and the choices you made. They have only seen the short one."
+        )
     texts = {each.id: searching.Text(_subject(each)) for each in known}
     similar = searching.sharing_a_word(texts, _subject(howto), _COMMON)[:3]
     if similar:
@@ -181,14 +209,14 @@ def search(store: Store, howtos: list[Howto], words: str) -> tuple[list[Howto], 
     )
 
 
-def session_list(store: Store, folder: str) -> str:
+def session_list(store: Store, assistant: str, folder: str) -> str:
     """The names to start a session with."""
     howtos = store.list_howtos(git.locate(folder).project)
     if not howtos:
-        return HOW_TO_SAVE
+        return how_to_save(assistant)
     # Knowing that a how-to exists matters more than knowing exactly when to use it.
     full = sum(len(line(howto)) + 1 for howto in howtos) <= MAX_LIST_CHARACTERS
-    lines = [f"{LIST_HEADING} {HOW_TO_SAVE}"]
+    lines = [f"{LIST_HEADING} {how_to_save(assistant)}"]
     space = MAX_LIST_CHARACTERS
     for shown, howto in enumerate(howtos):
         entry = line(howto, full=full)
