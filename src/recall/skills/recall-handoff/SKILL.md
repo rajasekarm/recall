@@ -26,7 +26,8 @@ Write each field so that someone who was not here can act on it:
 | `failed` | What you tried that did not work, and why |
 | `how_to_test` | The exact commands, with anything that must be running first |
 
-A field you send replaces the old text, so include what is still true from before. Never
+A field you send replaces the old text, so include what is still true from before. Only
+`failed` is different: Recall adds it to the earlier notes, so send just what is new. Never
 write passwords, keys or tokens. Say where they are kept instead.
 
 ## 2. Check what you saved

@@ -57,6 +57,9 @@ longer in a very large project: about 0.7 seconds with 50,000 files.
 You do not see the reminder, only the save that follows. A trivial change, such as a typo, needs
 no record.
 
+Notes on what was tried and failed are never replaced. Each save adds to them, so the next
+assistant sees every dead end and not just the latest one.
+
 It works the same the other way round, with `$recall-handoff` in Codex and `/recall-resume`
 in Claude Code.
 
