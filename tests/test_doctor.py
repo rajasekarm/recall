@@ -80,7 +80,7 @@ def test_nothing_is_connected(home, no_start, capsys):
     assert main(["doctor"]) == 1
     output = capsys.readouterr().out
     assert output.count("the tools are not connected") == 2
-    assert "missing hooks: SessionStart, UserPromptSubmit, Stop, StopFailure" in output
+    assert "missing hooks: SessionStart, UserPromptSubmit, PostToolUse, Stop, StopFailure" in output
     assert "missing skills: recall-resume, recall-handoff, recall-save" in output
     assert "run: recall install" in output
 

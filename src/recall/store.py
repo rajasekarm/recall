@@ -122,6 +122,20 @@ MIGRATIONS = [
     ALTER TABLE facts ADD COLUMN evidence TEXT NOT NULL DEFAULT '';
     ALTER TABLE old_facts ADD COLUMN evidence TEXT NOT NULL DEFAULT ''
     """,
+    # How far each session is ahead of its task record. See progress.py.
+    """
+    CREATE TABLE progress (
+        session    TEXT NOT NULL,
+        project    TEXT NOT NULL,
+        folder     TEXT NOT NULL,
+        task_id    INTEGER,
+        snapshot   TEXT,
+        steps      INTEGER NOT NULL DEFAULT 0,
+        reminded   INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (session, project)
+    )
+    """,
 ]
 
 
@@ -214,6 +228,20 @@ class OldFact:
     assistant: str
     saved_at: str
     evidence: str
+
+
+@dataclass
+class Progress:
+    """What a session did since it last saved its task.
+
+    `steps` counts the tool calls that changed files, and `reminded` is what that count was at
+    the last reminder. `snapshot` is a quick one from Git, to see the next change.
+    """
+
+    task_id: int | None = None
+    snapshot: str | None = None
+    steps: int = 0
+    reminded: int = 0
 
 
 # The fields an assistant writes. Recall fills in all the others itself.
@@ -511,6 +539,32 @@ class Store:
     def is_paused(self, project: str) -> bool:
         found = self.db.execute("SELECT 1 FROM paused_projects WHERE project = ?", (project,))
         return found.fetchone() is not None
+
+    @contextmanager
+    def progress(self, session: str, location: Location) -> Iterator[Progress]:
+        """Read the progress of a session in one project, and save what the caller changes.
+
+        Tools can run side by side, so nobody else may write in between.
+        """
+        with self._transaction():
+            self.db.execute("DELETE FROM progress WHERE updated_at < ?", (now(days_ago=LOG_DAYS),))
+            row = self.db.execute(
+                "SELECT * FROM progress WHERE session = ? AND project = ?",
+                (session, location.project),
+            ).fetchone()
+            progress = Progress()
+            if row:
+                progress = Progress(**{each.name: row[each.name] for each in fields(Progress)})
+                if row["folder"] != location.folder:
+                    progress.snapshot = None  # It is about another worktree.
+            yield progress
+            self.db.execute(
+                "INSERT OR REPLACE INTO progress "
+                "(session, project, folder, task_id, snapshot, steps, reminded, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (session, location.project, location.folder, progress.task_id)
+                + (progress.snapshot, progress.steps, progress.reminded, now()),
+            )
 
     def add_fact(self, project: str | None, assistant: str, text: str, evidence: str) -> Fact:
         """Save a new fact. If one already says exactly this, only its evidence is replaced."""

@@ -91,8 +91,12 @@ def locate(folder: str | Path) -> Location:
     return Location(project=str(project), folder=top, branch=_branch(folder))
 
 
-def take_snapshot(folder: str) -> Snapshot | None:
-    """Record the current state. `folder` is the top folder. None if it is not in Git."""
+def take_snapshot(folder: str, quick: bool = False) -> Snapshot | None:
+    """Record the current state. `folder` is the top folder. None if it is not in Git.
+
+    `quick` goes by the size and time of each file instead of its content. Such a snapshot can
+    only be compared with another quick one.
+    """
     if not _run(folder, "rev-parse", "--git-dir", ok=(0, 128)):
         return None
     status = _run(folder, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
@@ -102,7 +106,7 @@ def take_snapshot(folder: str) -> Snapshot | None:
     return Snapshot(
         branch=_branch(folder),
         commit=_run(folder, "rev-parse", "--verify", "-q", "HEAD", ok=(0, 1)).strip() or None,
-        files=_fingerprints(folder, kept),
+        files=_stamps(folder, kept) if quick else _fingerprints(folder, kept),
         skipped=len(paths) - len(kept),
     )
 
@@ -154,6 +158,18 @@ def compare(saved: Snapshot, folder: str) -> Changes:
     )
 
 
+def last_move_was_commit(folder: str) -> bool:
+    """Whether the last thing that moved HEAD was a commit, and not a pull or a checkout."""
+    log = _run(folder, "log", "-g", "-1", "--format=%gs", "HEAD", ok=(0, 128))
+    return log.startswith("commit")
+
+
+def paths_between(folder: str, old: str | None, new: str | None) -> set[str]:
+    """The files that differ between two commits."""
+    before, after = _committed_files(folder, old), _committed_files(folder, new)
+    return {path for path in before | after if before.get(path) != after.get(path)}
+
+
 def _branch(folder: str | Path) -> str | None:
     return _run(folder, "symbolic-ref", "--short", "-q", "HEAD", ok=(0, 1)).strip() or None
 
@@ -178,6 +194,17 @@ def _committed_files(folder: str, commit: str | None) -> dict[str, str]:
             details, path = entry.split("\t", 1)
             files[path] = details.split()[2]
     return files
+
+
+def _stamps(folder: str, paths: list[str]) -> dict[str, str | None]:
+    found: dict[str, str | None] = {}
+    for path in paths:
+        try:
+            details = os.lstat(os.path.join(folder, path))
+            found[path] = f"{details.st_size}-{details.st_mtime_ns}"
+        except OSError:
+            found[path] = None
+    return found
 
 
 def _fingerprints(folder: str, paths: list[str]) -> dict[str, str | None]:

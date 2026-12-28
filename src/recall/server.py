@@ -27,7 +27,7 @@ each other's work, and facts that stay true between tasks. A session can stop wi
 so save during the work, not at the end.
 
 - To continue earlier work, call resume_task first, then check its notes against the code.
-- When you start a task that takes several steps, call save_task with a title and goal.
+- When you start work that will change files, call save_task with a title and goal.
 - Update it after each finished step, when an approach fails, and when the goal changes.
 - Set status to done when the user's goal is met.
 - Before you start a task or look for the cause of a problem, call search_history to see what was \
@@ -36,7 +36,8 @@ done or tried before.
 Each update needs the version from your last save. If an update is refused, someone else saved \
 first: merge the newer record it returns, then try again. Keep each field short, and make "next" \
 exact enough for someone who has not seen this conversation. Do this without asking the user or \
-announcing every save. Do not create records for questions or for changes that take one step.
+announcing every save. Do not create records for questions or for trivial \
+changes such as a typo, but do for a bug fix, even a small one.
 
 Facts are different, because each one guides every later session of both assistants. Nothing \
 stops a save, so it is up to you to save only what the user wants.

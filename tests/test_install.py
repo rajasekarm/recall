@@ -1,6 +1,7 @@
 """Installing into a pretend home folder, with stand-ins for claude and codex."""
 
 import json
+import re
 import sys
 import tomllib
 
@@ -35,7 +36,17 @@ def test_both_assistants_are_connected(home):
     assert [server["command"], *server["args"]] == [recall, "mcp", "--assistant", "codex"]
 
     settings = read(home / ".claude/settings.json")
-    assert set(settings["hooks"]) == {"SessionStart", "UserPromptSubmit", "Stop", "StopFailure"}
+    assert set(settings["hooks"]) == {
+        "SessionStart",
+        "UserPromptSubmit",
+        "PostToolUse",
+        "Stop",
+        "StopFailure",
+    }
+    [group] = settings["hooks"]["PostToolUse"]
+    # With only these characters, Claude Code compares whole names instead of a pattern.
+    assert re.fullmatch(r"[\w|]+", group["matcher"])
+    assert {"Edit", "Bash", "mcp__recall__save_task"} <= set(group["matcher"].split("|"))
     assert settings["permissions"] == {
         "allow": [
             "mcp__recall__save_task",
@@ -116,6 +127,17 @@ def test_update_adds_the_new_hook_and_leaves_the_trusted_ones(home):
     path = home / ".codex/hooks.json"
     current = read(path)
     before = {"hooks": {k: v for k, v in current["hooks"].items() if k != "SessionStart"}}
+    path.write_text(json.dumps(before))
+    install.install()
+    assert read(path) == current
+
+
+def test_update_corrects_the_list_of_watched_tools(home):
+    install.install()
+    path = home / ".claude/settings.json"
+    current = read(path)
+    before = read(path)
+    before["hooks"]["PostToolUse"][0]["matcher"] = "Edit"
     path.write_text(json.dumps(before))
     install.install()
     assert read(path) == current

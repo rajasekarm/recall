@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from importlib.resources import as_file, files
 from pathlib import Path
 
-from recall import embedding
+from recall import embedding, progress
 from recall.store import RecallError, default_path, now
 
 SERVER = "recall"
@@ -34,6 +34,8 @@ TOOL_PERMISSIONS = {
     "ask": ("mcp__recall__change_fact", "mcp__recall__forget_fact"),
 }
 HOOK_TIMEOUT_SECONDS = 10
+# Events that happen for every tool, and the tools that matter to Recall.
+MATCHERS = {"PostToolUse": "|".join(progress.WATCHED_TOOLS)}
 
 # Finds Recall's own hooks among yours: ".../recall hook --assistant codex".
 _OUR_HOOK = re.compile(r"\brecall['\"]? hook --assistant ")
@@ -83,7 +85,7 @@ def assistants() -> list[Assistant]:
             server_file=(claude_folder if claude else home) / ".claude.json",
             hooks_file=claude_folder / "settings.json",
             skills_folder=claude_folder / "skills",
-            events=("SessionStart", "UserPromptSubmit", "Stop", "StopFailure"),
+            events=("SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "StopFailure"),
         ),
         Assistant(
             id="codex",
@@ -280,10 +282,11 @@ def _add_ours(settings: dict, assistant: Assistant, recall: Path) -> None:
         groups = hooks.setdefault(event, [])
         # If the same hook is there already, leave it, because Codex asks you to trust a
         # changed hook again.
-        ours = [each for group in groups for each in group["hooks"] if _is_our_hook(each)]
-        if ours != [hook]:
+        ours = [(group, each) for group in groups for each in group["hooks"] if _is_our_hook(each)]
+        wanted = {"matcher": MATCHERS[event]} if event in MATCHERS else {}
+        if [each for _, each in ours] != [hook] or not wanted.items() <= ours[0][0].items():
             _remove_hooks(hooks, event)
-            hooks.setdefault(event, []).append({"hooks": [hook]})
+            hooks.setdefault(event, []).append({**wanted, "hooks": [hook]})
     if assistant.id == "claude-code":
         permissions = settings.setdefault("permissions", {})
         # A tool that you moved to another list stays where you put it.
