@@ -65,6 +65,18 @@ assistant sees every dead end and not just the latest one.
 It works the same the other way round, with `$recall-handoff` in Codex and `/recall-resume`
 in Claude Code.
 
+**If a record goes wrong**, for example because a save replaced good notes, say "go back to the
+earlier version of this task" in either assistant, or run `recall undo 3` in the terminal.
+
+- **Every save keeps the version before it**, for as long as the task exists. `recall versions 3`
+  shows what each save changed.
+- **It changes only the notes in Recall**, never your code or Git.
+- **Nothing is lost.** Going back is a new version, so you can undo it too. That is why it does not
+  ask first, unlike changing a fact.
+- **The whole record goes back**, with its status, its branch and its notes on failed attempts. The
+  assistant is told which of those notes went away, so it can add one that is still true.
+- Versions that were replaced before you installed this update cannot be brought back.
+
 ## Remembering facts
 
 A fact is something that stays true between tasks, such as "use uv, not pip" or "ask before
@@ -137,9 +149,11 @@ To save how-tos in Claude Code without a prompt, move `mcp__recall__save_howto` 
 | Command | What it does |
 | --- | --- |
 | `recall tasks` | Lists the open tasks of this project. Add `--all` or `--done` for more |
-| `recall show 3` | Shows everything saved about task 3 |
+| `recall show 3` | Shows everything saved about task 3. Add `--version 2` for what it said earlier |
+| `recall versions 3` | Shows what each save changed in the record of task 3 |
+| `recall undo 3` | Undoes the last change to that record. Add `--to 2` to go back to version 2 |
 | `recall search <words>` | Finds the five closest tasks in this project. Add `--all` for every project |
-| `recall delete 3` | Deletes task 3 for good |
+| `recall delete 3` | Deletes task 3 and its earlier versions for good |
 | `recall facts` | Lists what both assistants know in this project. Add `--all` for every project and forgotten facts |
 | `recall fact 3` | Shows fact 3, its evidence, and what it said before. Add `--delete` to delete it for good |
 | `recall howtos` | Lists the how-tos you can use in this project. Add `--all` for every project and forgotten ones |

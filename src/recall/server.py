@@ -17,8 +17,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from recall import __version__, facts, handoff, history, howtos
-from recall.store import OutdatedRecall, RecallError, StaleTask, Store
+from recall import __version__, facts, handoff, history, howtos, versions
+from recall.store import OutdatedRecall, RecallError, Store
 
 # Codex may only look at the first 512 characters, so the essentials come first.
 INSTRUCTIONS = """\
@@ -32,6 +32,7 @@ so save during the work, not at the end.
 - Set status to done when the user's goal is met.
 - Before you start a task or look for the cause of a problem, call search_history to see what was \
 done or tried before.
+- If the user wants to undo a change to a task record, call task_versions and then undo_task.
 
 Each update needs the version from your last save. If an update is refused, someone else saved \
 first: merge the newer record it returns, then try again. Keep each field short, and make "next" \
@@ -303,6 +304,49 @@ def build_server(assistant: str) -> MCPServer:
     @server.tool(
         structured_output=False,
         annotations=ToolAnnotations(
+            title="See versions of a task", read_only_hint=True, open_world_hint=False
+        ),
+    )
+    def task_versions(
+        folder: Folder,
+        task_id: Annotated[int, Field(description="The task to look at")],
+        version: Annotated[
+            int | None,
+            Field(description="Read this version in full. Leave out to list what each one changed"),
+        ] = None,
+    ) -> str:
+        """See what a task record said before, and what each save changed.
+
+        Use it when the user asks for this, or to find the version to go back to with undo_task.
+        """
+        with _store() as store:
+            return versions.look(store, task_id, version)
+
+    # This does not ask for a yes, unlike changing a fact. Any save may already replace a task
+    # record without one, and going back loses nothing, because it can be undone as well.
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(
+            title="Undo changes to a task", destructive_hint=False, open_world_hint=False
+        ),
+    )
+    def undo_task(
+        folder: Folder,
+        task_id: Annotated[int, Field(description="The task whose record should go back")],
+        version: Annotated[int, Field(description="The newest version, from task_versions")],
+        back_to: Annotated[int, Field(description="The version whose text should come back")],
+    ) -> str:
+        """Put a task record back to what it said in an earlier version.
+
+        Only call this when the user asked for it. It changes the notes in Recall and never the
+        code or Git. Going back is saved as a new version, so it can be undone too.
+        """
+        with _store() as store:
+            return versions.undo(store, folder, task_id, version, back_to)
+
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(
             title="Search earlier tasks", read_only_hint=True, open_world_hint=False
         ),
     )
@@ -564,8 +608,6 @@ def _store() -> Iterator[Store]:
     try:
         with Store() as store:
             yield store
-    except StaleTask as error:
-        raise ToolError(handoff.explain_stale(error)) from error
     except OutdatedRecall as error:
         # This process started before an update, and the assistant keeps it until it is closed.
         # Codex has a background program that can keep it even longer.

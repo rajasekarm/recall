@@ -195,6 +195,45 @@ MIGRATIONS = [
         PRIMARY KEY (howto_id, version)
     )
     """,
+    # What each task record said before it was changed. SQLite itself fills and empties this with
+    # triggers, so it also works when a session that was open during the update saves or deletes
+    # a task with older code. A new column in `tasks` that an undo should bring back needs one
+    # here too, and a new trigger.
+    """
+    CREATE TABLE old_tasks (
+        id          INTEGER NOT NULL,
+        version     INTEGER NOT NULL,
+        project     TEXT NOT NULL,
+        folder      TEXT NOT NULL,
+        branch      TEXT,
+        title       TEXT NOT NULL,
+        goal        TEXT NOT NULL,
+        done        TEXT NOT NULL,
+        next        TEXT NOT NULL,
+        failed      TEXT NOT NULL,
+        how_to_test TEXT NOT NULL,
+        status      TEXT NOT NULL,
+        assistant   TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL,
+        snapshot    TEXT,
+        replaced_at TEXT NOT NULL,
+        PRIMARY KEY (id, version)
+    );
+    CREATE TRIGGER keep_old_task AFTER UPDATE ON tasks WHEN new.version != old.version
+    BEGIN
+        INSERT INTO old_tasks VALUES (
+            old.id, old.version, old.project, old.folder, old.branch, old.title, old.goal,
+            old.done, old.next, old.failed, old.how_to_test, old.status, old.assistant,
+            old.created_at, old.updated_at, old.snapshot,
+            strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
+        );
+    END;
+    CREATE TRIGGER delete_old_tasks AFTER DELETE ON tasks
+    BEGIN
+        DELETE FROM old_tasks WHERE id = old.id;
+    END;
+    """,
 ]
 
 
@@ -214,7 +253,11 @@ class Location:
 
 @dataclass(frozen=True)
 class Task:
-    """One row of the tasks table. The field names are the column names."""
+    """One row of the tasks table. The field names are the column names.
+
+    `updated_at` is when these notes were written. Going back to an earlier version brings its
+    time back too, because the log and Git have to be compared with the moment of the notes.
+    """
 
     id: int
     project: str
@@ -232,6 +275,13 @@ class Task:
     created_at: str
     updated_at: str
     snapshot: str | None
+
+
+@dataclass(frozen=True)
+class OldTask(Task):
+    """What a task record said until `replaced_at`."""
+
+    replaced_at: str
 
 
 @dataclass(frozen=True)
@@ -356,6 +406,8 @@ class Progress:
 
 # The fields an assistant writes. Recall fills in all the others itself.
 ASSISTANT_FIELDS = ("title", "goal", "done", "next", "failed", "how_to_test", "status")
+# What going back to an earlier version brings back: all that a save can change.
+SAVED_FIELDS = (*ASSISTANT_FIELDS, "folder", "branch", "assistant", "snapshot", "updated_at")
 
 
 class RecallError(Exception):
@@ -492,6 +544,37 @@ class Store:
             raise StaleTask(current)
         return current
 
+    def undo_task(self, task_id: int, version: int, back_to: int) -> Task:
+        """Make the record say again what it said in version `back_to`, if `version` is the newest.
+
+        This adds a version like any other save, so an undo can be undone in the same way.
+        """
+        with self._transaction():
+            current = self.get_task(task_id)
+            if current.version != version:
+                raise StaleTask(current)
+            if back_to == version:
+                raise RecallError(f"Task {task_id} is already at version {version}.")
+            changes = ", ".join(f"{name} = old.{name}" for name in SAVED_FIELDS)
+            cursor = self.db.execute(
+                f"UPDATE tasks SET {changes}, version = tasks.version + 1 FROM old_tasks AS old "
+                "WHERE tasks.id = :id AND old.id = :id AND old.version = :back_to",
+                {"id": task_id, "back_to": back_to},
+            )
+            if cursor.rowcount == 0:
+                raise RecallError(
+                    f"Recall has no version {back_to} of task {task_id}. Versions that were "
+                    "replaced before Recall could undo are not kept."
+                )
+            return self.get_task(task_id)
+
+    def old_tasks(self, task_id: int) -> list[OldTask]:
+        """What a task record said before, newest first."""
+        rows = self.db.execute(
+            "SELECT * FROM old_tasks WHERE id = ? ORDER BY version DESC", (task_id,)
+        )
+        return [_from_row(OldTask, row) for row in rows]
+
     def get_task(self, task_id: int) -> Task:
         row = self.db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if row is None:
@@ -512,7 +595,7 @@ class Store:
         return [_from_row(Task, row) for row in rows]
 
     def delete_task(self, task_id: int) -> None:
-        """Delete a task and everything said about it."""
+        """Delete a task and everything said about it. A trigger deletes its old versions."""
         with self._transaction():
             if self.db.execute("DELETE FROM tasks WHERE id = ?", (task_id,)).rowcount == 0:
                 raise TaskNotFound(f"There is no task {task_id}.")
@@ -1073,7 +1156,7 @@ def _migrate(db: sqlite3.Connection) -> None:
     try:
         if not _is_up_to_date(db):
             for script in MIGRATIONS[_number(db, "user_version") :]:
-                for statement in script.split(";"):
+                for statement in _statements(script):
                     db.execute(statement)
             db.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
             db.execute(f"PRAGMA application_id = {OLDEST_COMPATIBLE}")
@@ -1081,6 +1164,20 @@ def _migrate(db: sqlite3.Connection) -> None:
     except BaseException:
         db.execute("ROLLBACK")
         raise
+
+
+def _statements(script: str) -> Iterator[str]:
+    """Split a script, but not at the semicolons inside a trigger."""
+    statement = ""
+    for part in script.split(";"):
+        statement += part
+        if sqlite3.complete_statement(statement + ";"):
+            yield statement
+            statement = ""
+        else:
+            statement += ";"
+    if statement.strip("; \n"):
+        yield statement
 
 
 def _is_up_to_date(db: sqlite3.Connection) -> bool:

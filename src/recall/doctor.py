@@ -15,6 +15,8 @@ from recall.store import LOG_DAYS, RecallError, Store, now
 TOOLS = {
     "save_task",
     "resume_task",
+    "task_versions",
+    "undo_task",
     "search_history",
     "save_fact",
     "change_fact",
