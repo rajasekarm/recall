@@ -310,3 +310,32 @@ def test_unsaved_return_to_an_earlier_task_is_visible(claude, codex):
     assert "x" * 200 not in colors
     assert "(the latest 10 of 12)" in colors
     assert "Now add sizes" not in colors, "that one was saved as the other task"
+
+
+def test_killed_between_the_save_and_its_link(claude, codex, repo):
+    """In Claude Code, the hook that links a save runs after it."""
+    claude.prompt("Add Google login")
+    claude.save(**LOGIN)
+    other = Session("claude-code", repo, "other")
+    with Store() as store:
+        handoff.save(store, "claude-code", claude.folder, 1, 1, done="The button")
+    other.prompt("Suggest names for my cat")
+    claude.prompt("Now store the refresh token")
+
+    for _ in range(2):  # The second time, the first resume is the latest link.
+        codex.prompt("continue")
+        notes = codex.resume()
+        assert "store the refresh token" in notes
+        assert "names for my cat" not in notes
+        assert "Left out: 1 log entries" in notes
+
+
+def test_killed_after_going_back_to_an_earlier_task(claude, codex):
+    claude.save(**LOGIN)
+    claude.save(title="Footer", goal="Fix the footer")
+    claude.prompt("Back to the login")
+    with Store() as store:
+        handoff.save(store, "claude-code", claude.folder, 1, 1, done="The button")
+    claude.hook("StopFailure", error="rate_limit", error_details="usage limit reached")
+    notes = codex.resume(task_id=1)
+    assert "usage limit reached" in notes[notes.index("What was said") :]
