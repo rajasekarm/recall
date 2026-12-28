@@ -216,7 +216,7 @@ def build_server(assistant: str) -> MCPServer:
         """Find earlier tasks like this one: how they were solved, and what was tried and failed.
 
         Use it before you start a task or debug a problem, and when the user asks what was done
-        before. It finds the same meaning in other words.
+        before. It finds the same meaning in other words, and says so when nothing clearly fits.
         """
         with _store() as store:
             return history.search(store, folder, query, everywhere)
@@ -280,10 +280,13 @@ def build_server(assistant: str) -> MCPServer:
     def search_facts(
         folder: Folder,
         words: Annotated[
-            str, Field(description="Words the fact may contain. Leave out to list all facts")
+            str, Field(description="The subject, in any words. Leave out to list all facts")
         ] = "",
     ) -> str:
-        """Find saved facts about this project and about the user's preferences everywhere."""
+        """Find saved facts about this project and about the user's preferences everywhere.
+
+        It finds the same meaning in other words, and says so when nothing clearly fits.
+        """
         with _store() as store:
             return facts.search(store, folder, words)
 
