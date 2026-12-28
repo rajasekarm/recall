@@ -5,30 +5,50 @@ branch, so Recall also notes when a session saved or resumed a task, and works o
 """
 
 from collections import defaultdict
+from dataclasses import dataclass
 
 from recall.store import LogEntry, SessionLink, Store, Task
 
 
-def about_task(
-    store: Store, assistant: str, task: Task, since: str
-) -> tuple[list[LogEntry], list[LogEntry]]:
-    """What was said about a task after `since`, and what may or may not be about it.
+@dataclass(frozen=True)
+class TaskLog:
+    """The log of a branch as seen from one task.
 
-    The second list is what sessions without any task said after the last save. It is on the
-    same branch, so it could be the same work by a session that stopped before it said so.
+    `own` is about the task. `perhaps` was said after its last save by a session that worked on
+    it, but had moved on to another task, and never said so if it came back. `other` was said after
+    the last save by sessions without any task, so it could be work that stopped before a save.
     """
+
+    own: list[LogEntry]
+    perhaps: list[LogEntry]
+    other: list[LogEntry]
+
+
+@dataclass(frozen=True)
+class _Subject:
+    """The ids of the tasks that a turn is about, and of those it could be about instead."""
+
+    tasks: set[int]
+    perhaps: set[int]
+
+
+def about_task(store: Store, assistant: str, task: Task, since: str) -> TaskLog:
+    """`since` only limits what is about the task. The rest is always from after its last save."""
     links = store.session_links(task.project)
     log = store.list_log(task.project)
-    tasks = _tasks_by_entry(log, links)
+    subjects = _subjects(log, links)
     entries = _on_branch(log, assistant, task.branch)
-    own = [entry for entry in entries if task.id in tasks[entry.id]]
-    unclear = [entry for entry in entries if not tasks[entry.id]]
+    own = [entry for entry in entries if task.id in subjects[entry.id].tasks]
+    perhaps = [entry for entry in entries if task.id in subjects[entry.id].perhaps]
+    other = [entry for entry in entries if not subjects[entry.id].tasks]
     if not _last_save_is_linked(task, links):
         # The save came from an older Recall, or from a session that could not be told. What
-        # that session said is among the unclear ones, and losing it would be worse than noise.
-        own = sorted(own + unclear, key=lambda entry: entry.id)
-        unclear = []
-    return _after(own, since), _after(unclear, task.updated_at)
+        # that session said is among the other chat, and losing it would be worse than noise.
+        own = sorted(own + other, key=lambda entry: entry.id)
+        other = []
+    return TaskLog(
+        _after(own, since), _after(perhaps, task.updated_at), _after(other, task.updated_at)
+    )
 
 
 def without_open_task(
@@ -36,10 +56,14 @@ def without_open_task(
 ) -> list[LogEntry]:
     """What was said on a branch after `since`, except about tasks that are finished."""
     log = store.list_log(project)
-    tasks = _tasks_by_entry(log, store.session_links(project))
+    subjects = _subjects(log, store.session_links(project))
     unfinished = {task.id for task in store.list_tasks(project)}
     entries = _on_branch(log, assistant, branch)
-    kept = [each for each in entries if not tasks[each.id] or tasks[each.id] & unfinished]
+    kept = []
+    for entry in entries:
+        tasks = subjects[entry.id].tasks
+        if not tasks or tasks & unfinished:
+            kept.append(entry)
     return _after(kept, since)
 
 
@@ -62,25 +86,29 @@ def _last_save_is_linked(task: Task, links: list[SessionLink]) -> bool:
     )
 
 
-def _tasks_by_entry(log: list[LogEntry], links: list[SessionLink]) -> dict[int, set[int]]:
-    """The ids of the tasks that each log entry of a project is about, by the id of the entry.
+def _subjects(log: list[LogEntry], links: list[SessionLink]) -> dict[int, _Subject]:
+    """What each log entry of a project is about, by the id of the entry.
 
     A turn is a prompt and what follows until the next one. It is about every task that was saved
-    or resumed in it. If there was none, it goes on with the latest unfinished task of its session.
+    or resumed in it. If there was none, it probably goes on with the latest unfinished task of
+    its session.
     """
     sessions: dict[str, list[LogEntry | SessionLink]] = defaultdict(list)
     for event in sorted([*log, *links], key=lambda event: event.created_at):
         sessions[event.session].append(event)
 
-    found: dict[int, set[int]] = {}
+    found: dict[int, _Subject] = {}
     for events in sessions.values():
         unfinished: list[int] = []  # The latest one is last.
         for turn in _turns(events):
             touched = {event.task_id for event in turn if isinstance(event, SessionLink)}
-            about = touched or set(unfinished[-1:])
+            if touched:
+                subject = _Subject(touched, set())
+            else:
+                subject = _Subject(set(unfinished[-1:]), set(unfinished[:-1]))
             for event in turn:
                 if isinstance(event, LogEntry):
-                    found[event.id] = about
+                    found[event.id] = subject
                     continue
                 if event.task_id in unfinished:
                     unfinished.remove(event.task_id)

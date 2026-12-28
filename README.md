@@ -127,7 +127,8 @@ password formats are hidden before anything is saved, but this cannot catch ever
 Resuming a task loads only what was said about it since its last save. Chat from sessions that
 never saved or resumed a task is left out, and the assistant is told how much there was, so it
 can ask for it if something is unexplained. Unrelated questions asked in the task's own session
-still come along, because Recall cannot tell them apart.
+still come along, because Recall cannot tell them apart. If a session moved on to a second task,
+resuming the first one also shows the start of later prompts that were not clearly about either.
 
 The assistant that resumes a task gives the verdicts in `recall checks`, so treat them as
 an estimate.

@@ -191,6 +191,11 @@ def test_chat_of_other_sessions_is_left_out(assistant, codex, repo):
     assert "Left out: 2 log entries" in notes
 
     notes = codex.resume(more_log=True)
+    assert "Add Google login" in notes
+    assert "Miso" not in notes, "an assistant may ask for more of the log right away"
+    assert "Left out: 2 log entries" in notes
+
+    notes = codex.resume(more_log=True, other_chat=True)
     told_apart = notes.index("It may be unrelated")
     assert notes.index("Add Google login") < told_apart < notes.index("Miso")
 
@@ -218,11 +223,14 @@ def test_each_task_gets_its_own_part_of_a_session(claude, codex):
 
     login = codex.resume(task_id=1)
     assert "Login is half done" in login
-    assert "dark" not in login[login.index("What was said") :]
+    said = login[login.index("What was said") :]
+    assert "dark" not in said
+    assert said.endswith("clearly about this one:\n- Now the toggle"), "this could be about either"
     dark = codex.resume(task_id=2)
     assert "Login is half done" not in dark
     assert "The dark theme has colors" in dark
     assert "Now the toggle" in dark
+    assert "about the other task" not in dark
 
 
 def test_going_back_to_a_task_after_a_side_job(claude, codex):
@@ -286,3 +294,19 @@ def test_links_go_away_with_the_log_and_the_task(claude, store):
     store.db.execute("UPDATE log SET created_at = '2020'")
     Store().close()
     assert links() == 0
+
+
+def test_unsaved_return_to_an_earlier_task_is_visible(claude, codex):
+    claude.save(title="Colors", goal="Parse colors")
+    claude.prompt("Now add sizes")
+    claude.save(title="Sizes", goal="Parse sizes")
+    for number in range(11):
+        claude.prompt(f"Question {number} about sizes")
+    claude.prompt("Back to the colors task: it must also accept #abc. " + "x" * 500)
+    claude.reply("Understood")
+
+    colors = codex.resume(task_id=1)
+    assert "it must also accept #abc" in colors
+    assert "x" * 200 not in colors
+    assert "(the latest 10 of 12)" in colors
+    assert "Now add sizes" not in colors, "that one was saved as the other task"
