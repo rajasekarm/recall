@@ -126,7 +126,11 @@ def build_server(assistant: str) -> MCPServer:
             str | None, Field(description="The very next step, exact enough to start on")
         ] = None,
         failed: Annotated[
-            str | None, Field(description="What was tried and did not work, and why")
+            str | None,
+            Field(
+                description="What was tried and did not work, and why. Send only what is new: it "
+                "is added to the earlier notes, which stay. If one of those was wrong, add that"
+            ),
         ] = None,
         how_to_test: Annotated[
             str | None, Field(description="Commands that show whether the work is correct")
@@ -143,8 +147,8 @@ def build_server(assistant: str) -> MCPServer:
         """Create or update the record of the current task, so another assistant can continue it.
 
         Fields you leave out keep their saved text. A field you send replaces the old text, so
-        send all of it. Recall adds the branch and the state of the files itself. Do not put
-        passwords or keys in any field.
+        send all of it, except for failed, which is added to it. Recall adds the branch and the
+        state of the files itself. Do not put passwords or keys in any field.
         """
         with _store() as store:
             return handoff.save(

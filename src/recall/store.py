@@ -351,6 +351,9 @@ class Store:
     ) -> Task:
         """Change only the fields given, if `version` is still the newest one.
 
+        A given field replaces the old text, except that `failed` is added to it. An assistant
+        often sends only its latest failure, and a lost one may be tried again.
+
         The version check and the write are one SQL statement. If they were two, the other
         assistant could save between them and its update would be lost.
         """
@@ -363,6 +366,8 @@ class Store:
             raise RecallError(
                 f"Task {task_id} belongs to {task.project}, not to {location.project}."
             )
+        if "failed" in values:
+            values["failed"] = _add_note(task.failed, values["failed"])
         row = {
             **values,
             "folder": location.folder,
@@ -736,6 +741,20 @@ def _checked(values: dict[str, str]) -> dict[str, str]:
     if values.get("status", "active") not in STATUSES:
         raise RecallError(f"Status must be one of: {', '.join(STATUSES)}.")
     return {name: mask(value) for name, value in values.items()}
+
+
+def _add_note(old: str, new: str) -> str:
+    """Both notes, or only the longer one if it has every word of the other in the same order.
+
+    So an assistant that sends the old text again, with or without more, does not double it.
+    """
+    # The spaces around them make "port 80" different from the start of "port 8000".
+    old_words, new_words = (f" {' '.join(text.split())} " for text in (old, new))
+    if not new.strip() or new_words in old_words:
+        return old
+    if not old.strip() or old_words in new_words:
+        return new
+    return f"{old.rstrip()}\n{new.lstrip()}"
 
 
 def fact_text(text: str) -> str:

@@ -55,6 +55,29 @@ def test_update_changes_only_the_given_fields(store):
     assert updated.updated_at > task.updated_at
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "kept"),
+    [
+        (
+            "Library X: not async",
+            "Library Y: too slow",
+            "Library X: not async\nLibrary Y: too slow",
+        ),
+        ("", "Library X", "Library X"),
+        ("Library X", "", "Library X"),
+        # The old text is sent again, with more, with other line breaks, or only in part.
+        ("- X\n- Y", "- X\n- Y\n- Z", "- X\n- Y\n- Z"),
+        ("X is not async", "X is not\nasync", "X is not async"),
+        ("- X\n- Y", "- Y", "- X\n- Y"),
+        ("Tried port 80", "Tried port 8000", "Tried port 80\nTried port 8000"),
+        ("Tried port 8000", "Tried port 80", "Tried port 8000\nTried port 80"),
+    ],
+)
+def test_failed_attempts_are_added_and_never_lost(store, old, new, kept):
+    task = make_task(store, failed=old)
+    assert store.update_task(task.id, 1, LOGIN, "codex", failed=new).failed == kept
+
+
 def test_update_from_an_old_version_is_refused(store):
     task = make_task(store)
     newer = store.update_task(task.id, 1, LOGIN, "codex", done="Written by Codex")

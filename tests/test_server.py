@@ -100,6 +100,17 @@ async def test_a_handoff_from_claude_to_codex_and_back(claude, codex, repo):
     assert "Git shows no changes" in notes
 
 
+async def test_failed_attempts_of_both_assistants_are_kept(claude, codex):
+    await claude.call("save_task", **LOGIN, failed="Library X, because it is not async")
+    await codex.call("save_task", task_id=1, version=1, failed="Library Y, because it is slow")
+    await claude.call("save_task", task_id=1, version=2, done="Used library Z", status="done")
+
+    notes = await codex.call("resume_task", task_id=1)
+    assert "Library X, because it is not async\nLibrary Y, because it is slow" in notes
+    found = await codex.call("search_history", query="Library X")
+    assert "Library X, because it is not async" in found
+
+
 async def test_old_version_is_refused_with_the_newer_record(claude, codex):
     await claude.call("save_task", **LOGIN)
     await codex.call("save_task", task_id=1, version=1, done="Codex's work")
