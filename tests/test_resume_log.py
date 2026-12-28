@@ -9,14 +9,15 @@ from recall.store import Store
 
 
 class Session:
-    """Plays one assistant: its hooks and its tools."""
+    """Plays one session of an assistant: its hooks and its tools."""
 
-    def __init__(self, assistant, repo):
+    def __init__(self, assistant, repo, name=None):
         self.assistant = assistant
         self.folder = str(repo.path)
+        self.name = name or assistant
 
     def hook(self, name, **details):
-        event = {"hook_event_name": name, "session_id": "s", "cwd": self.folder, **details}
+        event = {"hook_event_name": name, "session_id": self.name, "cwd": self.folder, **details}
         hook.handle(self.assistant, json.dumps(event))
 
     def prompt(self, text):
@@ -27,11 +28,32 @@ class Session:
 
     def save(self, **values):
         with Store() as store:
-            return handoff.save(store, self.assistant, self.folder, **values)
+            answer = handoff.save(
+                store, self.assistant, self.folder, session=self._sent_id(), **values
+            )
+        self._after_tool("save_task", answer, values)
+        return answer
 
     def resume(self, **options):
         with Store() as store:
-            return handoff.resume(store, self.assistant, self.folder, **options)
+            answer = handoff.resume(
+                store, self.assistant, self.folder, session=self._sent_id(), **options
+            )
+        self._after_tool("resume_task", answer, options)
+        return answer
+
+    def _sent_id(self):
+        """Codex tells the tools which session calls them. Claude Code tells only its hooks."""
+        return self.name if self.assistant == "codex" else None
+
+    def _after_tool(self, tool, answer, given):
+        if self.assistant == "claude-code":
+            self.hook(
+                "PostToolUse",
+                tool_name=f"mcp__recall__{tool}",
+                tool_input={"folder": self.folder, **given},
+                tool_response=[{"type": "text", "text": answer}],
+            )
 
 
 @pytest.fixture
@@ -74,7 +96,7 @@ def test_nothing_logged_after_the_save(claude, codex):
     claude.prompt("Add Google login")
     claude.save(**LOGIN)
     notes = codex.resume()
-    assert "Nothing was logged after this was saved." in notes
+    assert "Nothing was logged about this task after it was saved." in notes
     assert "Warning" not in notes
 
 
@@ -150,3 +172,117 @@ def test_silent_hooks_are_reported(claude, codex, repo):
     with Store() as store:
         store.set_paused(git.locate(repo.path).project, True)
     assert "Warning" not in codex.resume()
+
+
+@pytest.mark.parametrize("assistant", ["claude-code", "codex"])
+def test_chat_of_other_sessions_is_left_out(assistant, codex, repo):
+    worker = Session(assistant, repo, "worker")
+    worker.prompt("Add Google login")
+    worker.save(**LOGIN)
+    other = Session("claude-code", repo, "other")
+    other.prompt("Suggest names for my cat")
+    other.reply("Miso or Biscuit")
+    worker.reply("The callback route is ready")
+
+    codex.prompt("continue")
+    notes = codex.resume()
+    assert "The callback route is ready" in notes
+    assert "Miso" not in notes
+    assert "Left out: 2 log entries" in notes
+
+    notes = codex.resume(more_log=True)
+    told_apart = notes.index("It may be unrelated")
+    assert notes.index("Add Google login") < told_apart < notes.index("Miso")
+
+
+def test_session_that_resumed_and_stopped_before_it_saved(claude, codex, repo):
+    claude.save(**LOGIN)
+    codex.prompt("continue")
+    codex.resume()
+    codex.reply("Half of the callback is written")
+    codex.prompt("Use the state parameter")
+
+    notes = Session("claude-code", repo, "third").resume()
+    assert "Half of the callback is written" in notes
+    assert "Use the state parameter" in notes
+    assert "Left out" not in notes
+
+
+def test_each_task_gets_its_own_part_of_a_session(claude, codex):
+    claude.save(**LOGIN)
+    claude.reply("Login is half done")
+    claude.prompt("Something else first: add dark mode")
+    claude.save(title="Dark mode", goal="Add a dark theme")
+    claude.reply("The dark theme has colors")
+    claude.prompt("Now the toggle")
+
+    login = codex.resume(task_id=1)
+    assert "Login is half done" in login
+    assert "dark" not in login[login.index("What was said") :]
+    dark = codex.resume(task_id=2)
+    assert "Login is half done" not in dark
+    assert "The dark theme has colors" in dark
+    assert "Now the toggle" in dark
+
+
+def test_going_back_to_a_task_after_a_side_job(claude, codex):
+    claude.save(**LOGIN)
+    claude.prompt("Quickly fix the footer")
+    claude.save(title="Footer", goal="Fix the footer", status="done")
+    claude.reply("The footer is fixed")
+    claude.prompt("Back to the login: store the refresh token")
+
+    notes = codex.resume()
+    assert "store the refresh token" in notes
+    assert "footer" not in notes
+
+
+def test_save_by_an_unknown_session_leaves_nothing_out(claude, codex, repo):
+    """As with an older Recall. Nobody knows which chat is about the task, so all of it is."""
+    claude.save(**LOGIN)
+    with Store() as store:
+        handoff.save(store, "codex", codex.folder, 1, 1, done="The button")
+    codex.reply("The callback route is ready")
+    claude.prompt("Go on with the login")
+
+    third = Session("claude-code", repo, "third")
+    third.prompt("continue")
+    notes = third.resume()
+    assert "The callback route is ready" in notes
+    assert "Go on with the login" in notes
+    assert "Left out" not in notes
+
+
+def test_work_that_moved_to_a_new_branch_is_offered(claude, codex, repo):
+    claude.save(**LOGIN)
+    repo.git("checkout", "-q", "-b", "login")
+    claude.prompt("Go on with the callback")
+    assert "Go on with the callback" in codex.resume()
+
+
+def test_last_reply_of_a_finished_task_is_not_offered(claude, codex):
+    claude.prompt("Add Google login")
+    claude.save(**LOGIN, status="done")
+    claude.reply("Login works")
+    assert "no open tasks" in codex.resume()
+
+
+def test_links_go_away_with_the_log_and_the_task(claude, store):
+    def links():
+        return store.db.execute("SELECT count(*) FROM session_links").fetchone()[0]
+
+    claude.prompt("Add Google login")
+    claude.save(**LOGIN)
+    claude.save(title="Footer", goal="Fix the footer")
+    store.delete_task(2)
+    assert links() == 1
+
+    store.db.execute("UPDATE session_links SET created_at = '2020'")
+    store.db.execute(
+        "INSERT INTO log SELECT 9, 'x', assistant, project, branch, kind, text, '2020' FROM log"
+    )
+    Store().close()
+    assert links() == 1, "the session is still in the log"
+    store.db.execute("UPDATE log SET created_at = '2020'")
+    Store().close()
+    assert links() == 0

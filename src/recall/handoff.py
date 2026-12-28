@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from recall import git
+from recall import git, worklog
 from recall.store import LOG_DAYS, Location, LogEntry, StaleTask, Store, Task, now
 
 ASSISTANTS = {"claude-code": "Claude Code", "codex": "Codex"}
@@ -30,9 +30,13 @@ def save(
     version: int | None = None,
     record_check: str | None = None,
     check_note: str | None = None,
+    session: str | None = None,
     **values: str | None,
 ) -> str:
-    """Create a task, or update it when `task_id` is given."""
+    """Create a task, or update it when `task_id` is given.
+
+    `session` is only known in Codex. For Claude Code, a hook links the session. See progress.py.
+    """
     location = git.locate(folder)
     given = {name: value for name, value in values.items() if value is not None}
     snapshot, problem = _snapshot(location)
@@ -46,6 +50,8 @@ def save(
         if record_check:
             store.add_check(task_id, version or 0, author, assistant, record_check, check_note)
         lines = [f"Saved task {task.id}, now version {task.version}."]
+    if session:
+        store.link_session(session, task)
     lines.append(f"Use task_id {task.id} and version {task.version} for the next update.")
     if problem:
         lines.append(f"The state of the files was not recorded: {problem}")
@@ -61,7 +67,12 @@ def save(
 
 
 def resume(
-    store: Store, assistant: str, folder: str, task_id: int | None = None, more_log: bool = False
+    store: Store,
+    assistant: str,
+    folder: str,
+    task_id: int | None = None,
+    more_log: bool = False,
+    session: str | None = None,
 ) -> str:
     """Return one task in full, or a list when it is not clear which one is meant."""
     location = git.locate(folder)
@@ -70,8 +81,9 @@ def resume(
         task_id = here[0].id
     if task_id is not None:
         task = store.get_task(task_id)
-        since = "" if more_log else task.updated_at
-        log = _log_report(store, assistant, task.project, task.branch, since, more_log)
+        log = _log_report(store, assistant, task, more_log)
+        if session and task.status != "done":  # A finished one is only looked up.
+            store.link_session(session, task, resumed=True)
         parts = [NOTES_LABEL, record(task), _git_report(task, location), log]
         if warning := _silent_log_warning(store, task):
             parts.append(warning)
@@ -86,7 +98,7 @@ def resume(
     everything = store.list_tasks(project=location.project, include_done=True)
     finished = [task.updated_at for task in everything if task.branch == location.branch]
     since = "" if more_log else max(finished, default="")
-    entries = _earlier_log(store, assistant, location.project, location.branch, since)
+    entries = worklog.without_open_task(store, assistant, location.project, location.branch, since)
     elsewhere = [task for task in everything if task.status != "done"]
     if not entries and not elsewhere:
         return f"Recall has no open tasks for {location.project}."
@@ -137,26 +149,29 @@ def _choice(heading: str, tasks: list[Task]) -> str:
     return "\n".join([heading, *map(summary, tasks), question])
 
 
-def _log_report(
-    store: Store, assistant: str, project: str, branch: str | None, since: str, more: bool
+def _log_report(store: Store, assistant: str, task: Task, more: bool) -> str:
+    since = "" if more else task.updated_at
+    entries, unclear = worklog.about_task(store, assistant, task, since)
+    parts = [
+        _show_log(entries, more)
+        if entries
+        else "Nothing was logged about this task after it was saved."
+    ]
+    if unclear and more:
+        heading = "Also said on this branch, by sessions without a task. It may be unrelated:"
+        parts.append(_show_log(unclear, more, heading))
+    elif unclear:
+        parts.append(
+            f"Left out: {len(unclear)} log entries from this branch, by sessions without a task. "
+            "They are probably unrelated. Only if Git shows work that nothing above explains, set "
+            "more_log to see them."
+        )
+    return "\n\n".join(parts)
+
+
+def _show_log(
+    entries: list[LogEntry], more: bool, heading: str = "What was said, oldest first:"
 ) -> str:
-    entries = _earlier_log(store, assistant, project, branch, since)
-    if not entries:
-        return "Nothing was logged after this was saved."
-    return _show_log(entries, more)
-
-
-def _earlier_log(
-    store: Store, assistant: str, project: str, branch: str | None, since: str
-) -> list[LogEntry]:
-    """The log without the prompt being answered right now, such as "continue the work"."""
-    entries = store.log_since(project, branch, since)
-    if entries and entries[-1].kind == "prompt" and entries[-1].assistant == assistant:
-        entries.pop()
-    return entries
-
-
-def _show_log(entries: list[LogEntry], more: bool) -> str:
     """The newest entries that fit, in the order they happened."""
     limit, space = (
         (MORE_LOG_ENTRIES, MORE_LOG_CHARACTERS) if more else (LOG_ENTRIES, LOG_CHARACTERS)
@@ -168,7 +183,6 @@ def _show_log(entries: list[LogEntry], more: bool) -> str:
         if space < 0:
             break
         shown.insert(0, text)
-    heading = "What was said, oldest first:"
     if len(shown) < len(entries):
         heading += f" (the latest {len(shown)} of {len(entries)} entries"
         heading += ")" if more else ". Set more_log to see more)"

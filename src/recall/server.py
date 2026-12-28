@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 
 from mcp.server import MCPServer
 from mcp.server.elicitation import AcceptedElicitation, ElicitationResult
-from mcp.server.mcpserver import Elicit, Resolve
+from mcp.server.mcpserver import Context, Elicit, Resolve
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
@@ -106,6 +106,7 @@ def build_server(assistant: str) -> MCPServer:
         ),
     )
     def save_task(
+        context: Context,
         folder: Folder,
         task_id: Annotated[
             int | None, Field(description="The task to update. Leave out to create a new one")
@@ -159,6 +160,7 @@ def build_server(assistant: str) -> MCPServer:
                 version,
                 record_check,
                 check_note,
+                _session(context),
                 title=title,
                 goal=goal,
                 done=done,
@@ -175,21 +177,25 @@ def build_server(assistant: str) -> MCPServer:
         ),
     )
     def resume_task(
+        context: Context,
         folder: Folder,
         task_id: Annotated[
             int | None, Field(description="Leave out to find the task for the current branch")
         ] = None,
         more_log: Annotated[
-            bool, Field(description="Include older prompts and replies, if the notes fall short")
+            bool,
+            Field(
+                description="Include older prompts and replies, and chat of sessions without a task"
+            ),
         ] = False,
     ) -> str:
-        """Read the record of an earlier task, and what was said and changed since it was saved.
+        """Read the record of an earlier task, and what was said about it and changed since then.
 
         Returns a list to choose from if it is not clear which task is meant. Check the record
         against the code before you rely on it.
         """
         with _store() as store:
-            return handoff.resume(store, assistant, folder, task_id, more_log)
+            return handoff.resume(store, assistant, folder, task_id, more_log, _session(context))
 
     @server.tool(
         structured_output=False,
@@ -298,6 +304,12 @@ def build_server(assistant: str) -> MCPServer:
             return facts.forget(store, folder, fact_id)
 
     return server
+
+
+def _session(context: Context) -> str | None:
+    """The session that called, by the same id that its hooks get. Only Codex sends this."""
+    session = (context.request_context.meta or {}).get("sessionId")
+    return session if isinstance(session, str) else None
 
 
 def _require_yes(consent: ElicitationResult[Consent]) -> None:

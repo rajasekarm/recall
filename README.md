@@ -120,6 +120,11 @@ something. You can also ask, such as "how did we fix the database lock?", or run
 The log keeps your prompts and the final reply to each one for 14 days. Common key and
 password formats are hidden before anything is saved, but this cannot catch every secret.
 
+Resuming a task loads only what was said about it since its last save. Chat from sessions that
+never saved or resumed a task is left out, and the assistant is told how much there was, so it
+can ask for it if something is unexplained. Unrelated questions asked in the task's own session
+still come along, because Recall cannot tell them apart.
+
 The assistant that resumes a task gives the verdicts in `recall checks`, so treat them as
 an estimate.
 
