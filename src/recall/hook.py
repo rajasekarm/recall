@@ -1,4 +1,4 @@
-"""What happens by itself: logging prompts and replies, and loading facts into new sessions.
+"""What happens by itself: logging what is said, loading facts, and reminders to save.
 
 Claude Code and Codex run `recall hook` at fixed moments and describe the event as JSON on
 stdin. Both use the same names for the events and fields used here.
@@ -8,10 +8,18 @@ import json
 import traceback
 from pathlib import Path
 
-from recall import facts, git, history
+from recall import facts, git, history, progress
 from recall.store import Store, default_path, now
 
 MAX_ERROR_LOG_BYTES = 100_000
+
+# This goes first, because Codex cuts long output, and the list of facts can be long.
+SAVE_THE_TASK = (
+    "When you start work that will change files, call Recall's save_task with a title and goal. "
+    "Update it after each finished step, and set status to done when the goal is met. Another "
+    "session can only continue or find work that was saved. Skip it for questions and for trivial "
+    "changes such as a typo."
+)
 
 
 def handle(assistant: str, text: str) -> str:
@@ -23,12 +31,16 @@ def handle(assistant: str, text: str) -> str:
         event = json.loads(text)
         if event["hook_event_name"] == "SessionStart":
             return _load_facts(assistant, event["cwd"])
+        if event["hook_event_name"] == "PostToolUse":
+            return _after_tool(event)
         kind, message = _read(event)
         if not message:
             return ""
         location = git.locate(event["cwd"])
         with Store() as store:
             store.add_log(location, assistant, event["session_id"], kind, message)
+            if kind == "prompt" and assistant == "claude-code":
+                return progress.after_prompt(store, location, event["session_id"])
     except Exception:
         _record_error(assistant)
     return ""
@@ -43,7 +55,20 @@ def _load_facts(assistant: str, folder: str) -> str:
         found = facts.session_list(store, folder)
         store.note_facts_loaded(assistant)
         note = history.session_note(store, folder)
-    return f"{found}\n\n{note}" if note else found
+    return "\n\n".join(part for part in (SAVE_THE_TASK, found, note) if part)
+
+
+def _after_tool(event: dict) -> str:
+    """Claude Code only. The model reads the answer next to the result of the tool."""
+    if event.get("agent_id"):
+        return ""  # A subagent does not own the task. Its changes show when it is finished.
+    with Store() as store:
+        location = git.locate(event["cwd"])
+        reminder = progress.after_tool(store, location, event["session_id"], event)
+    if not reminder:
+        return ""
+    output = {"hookEventName": "PostToolUse", "additionalContext": reminder}
+    return json.dumps({"hookSpecificOutput": output})
 
 
 def _read(event: dict) -> tuple[str, str]:

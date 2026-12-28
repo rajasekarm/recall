@@ -30,7 +30,7 @@ Two things are left for you:
 | What | Claude Code | Codex |
 | --- | --- | --- |
 | Tools | `~/.claude.json` | `~/.codex/config.toml` |
-| Hooks for the work log and facts | `~/.claude/settings.json` | `~/.codex/hooks.json` |
+| Hooks for the work log, facts and reminders | `~/.claude/settings.json` | `~/.codex/hooks.json` |
 | Permission to save, resume and search without asking | `~/.claude/settings.json` | not needed |
 | Links to the three skills | `~/.claude/skills/` | `~/.agents/skills/` |
 
@@ -48,6 +48,11 @@ move a line to the other list, and an update leaves it where you put it.
 2. Stop halfway through it.
 3. Open Codex in the same folder and run `$recall-resume`, or say "continue the work from
    Recall".
+
+Claude Code tends to forget to save, so Recall reminds it when files change and nothing was saved
+for a while. It looks at Git after each command and edit, which takes 0.1 to 0.3 seconds.
+You do not see the reminder, only the save that follows. A trivial change, such as a typo, needs
+no record.
 
 It works the same the other way round, with `$recall-handoff` in Codex and `/recall-resume`
 in Claude Code.
