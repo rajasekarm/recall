@@ -27,6 +27,10 @@ MAX_EVIDENCE = 300
 
 # Each entry moves the database forward by one version. To change the tables, add a new
 # entry at the end. Never edit an old one, because existing files have already run it.
+#
+# A session that was open during an update keeps running the older code on the new tables. So
+# only add things: tables, indexes, and columns that may be empty or have a default. If older
+# code could fail or do harm on the new tables, also raise OLDEST_COMPATIBLE.
 MIGRATIONS = [
     """
     CREATE TABLE tasks (
@@ -137,6 +141,11 @@ MIGRATIONS = [
     )
     """,
 ]
+
+
+# Older code may use the database if it knows at least this many migrations. After a change that
+# it cannot work with, set this to the new number of migrations.
+OLDEST_COMPATIBLE = 0
 
 
 @dataclass(frozen=True)
@@ -250,6 +259,10 @@ ASSISTANT_FIELDS = ("title", "goal", "done", "next", "failed", "how_to_test", "s
 
 class RecallError(Exception):
     """A problem worth explaining to whoever is using Recall."""
+
+
+class OutdatedRecall(RecallError):
+    """A newer Recall changed the database in a way that this one cannot work with."""
 
 
 class TaskNotFound(RecallError):
@@ -373,7 +386,7 @@ class Store:
         row = self.db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if row is None:
             raise TaskNotFound(f"There is no task {task_id}.")
-        return _to_task(row)
+        return _from_row(Task, row)
 
     def list_tasks(self, project: str | None = None, include_done: bool = False) -> list[Task]:
         """Tasks with the most recently updated first, from every project unless one is given."""
@@ -386,7 +399,7 @@ class Store:
             """,
             {"project": project, "include_done": include_done},
         )
-        return [_to_task(row) for row in rows]
+        return [_from_row(Task, row) for row in rows]
 
     def delete_task(self, task_id: int) -> None:
         """Delete a task and everything said about it."""
@@ -408,7 +421,7 @@ class Store:
             """,
             {"project": project, "model": model},
         )
-        return [_to_task(row) for row in rows]
+        return [_from_row(Task, row) for row in rows]
 
     def index_task(
         self, task: Task, words: str, model: str | None = None, vector: bytes | None = None
@@ -423,7 +436,8 @@ class Store:
             self._remove_from_index(task.id)
             self.db.execute("INSERT INTO task_words (rowid, text) VALUES (?, ?)", (task.id, words))
             self.db.execute(
-                "INSERT INTO task_index VALUES (?, ?, ?, ?)", (task.id, task.version, model, vector)
+                "INSERT INTO task_index (task_id, version, model, vector) VALUES (?, ?, ?, ?)",
+                (task.id, task.version, model, vector),
             )
 
     def match_tasks(self, project: str | None, words: list[str], every_word: bool) -> list[int]:
@@ -479,7 +493,7 @@ class Store:
     def list_checks(self) -> list[Check]:
         """Every verdict, newest first."""
         rows = self.db.execute("SELECT * FROM checks ORDER BY id DESC")
-        return [Check(**dict(row)) for row in rows]
+        return [_from_row(Check, row) for row in rows]
 
     def add_log(
         self, location: Location, assistant: str, session: str, kind: str, text: str
@@ -504,7 +518,7 @@ class Store:
         rows = self.db.execute(
             "SELECT * FROM log WHERE project = ? ORDER BY id DESC LIMIT ?", (project, limit)
         ).fetchall()
-        return [LogEntry(**dict(row)) for row in reversed(rows)]
+        return [_from_row(LogEntry, row) for row in reversed(rows)]
 
     def log_since(self, project: str, branch: str | None, since: str) -> list[LogEntry]:
         """What was logged on one branch after a moment, oldest first."""
@@ -513,7 +527,7 @@ class Store:
             "SELECT * FROM log WHERE project = ? AND branch IS ? AND created_at > ? ORDER BY id",
             (project, branch, since),
         )
-        return [LogEntry(**dict(row)) for row in rows]
+        return [_from_row(LogEntry, row) for row in rows]
 
     def has_log(self, project: str, assistant: str) -> bool:
         found = self.db.execute(
@@ -532,7 +546,9 @@ class Store:
 
     def set_paused(self, project: str, paused: bool) -> None:
         if paused:
-            self.db.execute("INSERT OR IGNORE INTO paused_projects VALUES (?)", (project,))
+            self.db.execute(
+                "INSERT OR IGNORE INTO paused_projects (project) VALUES (?)", (project,)
+            )
         else:
             self.db.execute("DELETE FROM paused_projects WHERE project = ?", (project,))
 
@@ -619,7 +635,7 @@ class Store:
         row = self.db.execute("SELECT * FROM facts WHERE id = ?", (fact_id,)).fetchone()
         if row is None:
             raise FactNotFound(f"There is no fact {fact_id}.")
-        return Fact(**dict(row))
+        return _from_row(Fact, row)
 
     def list_facts(self, project: str) -> list[Fact]:
         """What is true in a project: its own facts first, then the ones true everywhere."""
@@ -631,22 +647,25 @@ class Store:
             """,
             (project,),
         )
-        return [Fact(**dict(row)) for row in rows]
+        return [_from_row(Fact, row) for row in rows]
 
     def all_facts(self) -> list[Fact]:
         """Every fact of every project, with the forgotten ones."""
         rows = self.db.execute("SELECT * FROM facts ORDER BY project, id")
-        return [Fact(**dict(row)) for row in rows]
+        return [_from_row(Fact, row) for row in rows]
 
     def old_facts(self, fact_id: int) -> list[OldFact]:
         """What a fact said before, newest first."""
         rows = self.db.execute(
             "SELECT * FROM old_facts WHERE fact_id = ? ORDER BY version DESC", (fact_id,)
         )
-        return [OldFact(**dict(row)) for row in rows]
+        return [_from_row(OldFact, row) for row in rows]
 
     def note_facts_loaded(self, assistant: str) -> None:
-        self.db.execute("INSERT OR REPLACE INTO fact_loads VALUES (?, ?)", (assistant, now()))
+        self.db.execute(
+            "INSERT OR REPLACE INTO fact_loads (assistant, loaded_at) VALUES (?, ?)",
+            (assistant, now()),
+        )
 
     def facts_loaded(self, assistant: str) -> str | None:
         """When an assistant last started a session with the facts, in any project."""
@@ -703,8 +722,9 @@ class Store:
         self.db.execute("COMMIT")
 
 
-def _to_task(row: sqlite3.Row) -> Task:
-    return Task(**{field.name: row[field.name] for field in fields(Task)})
+def _from_row(kind: type, row: sqlite3.Row):
+    """Take only the columns this version knows. A newer Recall may have added others."""
+    return kind(**{field.name: row[field.name] for field in fields(kind)})
 
 
 def _checked(values: dict[str, str]) -> dict[str, str]:
@@ -768,27 +788,39 @@ def _use_write_ahead_log(db: sqlite3.Connection) -> None:
 
 
 def _migrate(db: sqlite3.Connection) -> None:
-    """Bring the tables up to date. SQLite keeps our version number in `user_version`."""
-    if _schema_version(db) == len(MIGRATIONS):
+    """Bring the tables up to date, or check that this code can use newer ones.
+
+    SQLite has room for two numbers of our own in the file. `user_version` is how many
+    migrations it has run, and `application_id` is the OLDEST_COMPATIBLE that goes with them.
+    """
+    if _is_up_to_date(db):
         return
     # BEGIN IMMEDIATE takes the write lock first, so if both assistants start together,
     # one migrates and the other waits, then finds the work already done.
     db.execute("BEGIN IMMEDIATE")
     try:
-        version = _schema_version(db)
-        if version > len(MIGRATIONS):
-            raise RecallError(
-                "This Recall is older than its database. Install the latest version of Recall."
-            )
-        for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
-            for statement in script.split(";"):
-                db.execute(statement)
-            db.execute(f"PRAGMA user_version = {number}")
+        if not _is_up_to_date(db):
+            for script in MIGRATIONS[_number(db, "user_version") :]:
+                for statement in script.split(";"):
+                    db.execute(statement)
+            db.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
+            db.execute(f"PRAGMA application_id = {OLDEST_COMPATIBLE}")
         db.execute("COMMIT")
     except BaseException:
         db.execute("ROLLBACK")
         raise
 
 
-def _schema_version(db: sqlite3.Connection) -> int:
-    return db.execute("PRAGMA user_version").fetchone()[0]
+def _is_up_to_date(db: sqlite3.Connection) -> bool:
+    """Whether the tables have all that this code needs. Fails if they are too new for it."""
+    if _number(db, "user_version") < len(MIGRATIONS):
+        return False
+    if _number(db, "application_id") > len(MIGRATIONS):
+        raise OutdatedRecall(
+            "This Recall is older than its database. Install the latest version of Recall."
+        )
+    return True
+
+
+def _number(db: sqlite3.Connection, name: str) -> int:
+    return db.execute(f"PRAGMA {name}").fetchone()[0]

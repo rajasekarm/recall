@@ -19,7 +19,9 @@ file it changed. Run it again to update Recall, or after you install the other a
 
 Two things are left for you:
 
-- **Restart** any open Claude Code or Codex session.
+- **Restart** any open Claude Code or Codex session. After an update, an open session keeps
+  working with the older version until you restart it. If an update changes too much for that,
+  Recall's tools stop in that session and say that you need to restart it.
 - **In Codex, trust Recall's hooks.** Codex asks about all new hooks when it starts, or you
   can type `/hooks`. Until you do, handoffs work, but Codex sessions are not logged and do not
   start with your facts. An update can add a hook, and then Codex asks about the new one.
@@ -50,7 +52,8 @@ move a line to the other list, and an update leaves it where you put it.
    Recall".
 
 Claude Code tends to forget to save, so Recall reminds it when files change and nothing was saved
-for a while. It looks at Git after each command and edit, which takes 0.1 to 0.3 seconds.
+for a while. It looks at Git after each command and edit, which takes 0.1 to 0.3 seconds, or
+longer in a very large project: about 0.7 seconds with 50,000 files.
 You do not see the reminder, only the save that follows. A trivial change, such as a typo, needs
 no record.
 

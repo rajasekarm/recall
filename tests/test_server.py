@@ -160,6 +160,17 @@ async def test_problems_are_explained(claude):
     assert "full path" in await claude.call("resume_task", fails=True)
 
 
+async def test_a_session_that_is_too_old_is_told_to_restart(claude):
+    await claude.call("save_task", **LOGIN)
+    with Store() as store:
+        store.db.execute("PRAGMA user_version = 999")
+        store.db.execute("PRAGMA application_id = 999")
+    for tool, arguments in [("save_task", LOGIN), ("resume_task", {}), ("search_facts", {})]:
+        answer = await claude.call(tool, fails=True, **arguments)
+        assert "restart this session" in answer
+        assert "Install the latest" not in answer
+
+
 async def test_notes_are_saved_when_git_fails(claude, monkeypatch):
     def broken(folder):
         from recall.git import GitError
