@@ -4,6 +4,7 @@ import os
 import sqlite3
 import time
 from datetime import date, timedelta
+from functools import partial
 
 import numpy
 import pytest
@@ -254,6 +255,57 @@ def test_a_fact_is_found_by_meaning(store, monkeypatch, tmp_path):
     assert f"Probably about something else:\n- Fact {general.id}: Mail goes out at noon" in answer
 
 
+def test_a_fact_seen_after_the_comparison_is_compared_too(store, tmp_path):
+    """The other assistant can save something in between."""
+    here = str(tmp_path)
+    store.add_fact(here, "codex", "Install packages with pip", SAID)
+    store.add_fact(here, "codex", "Install packages with poetry", SAID)
+    save = partial(facts.save, store, "codex", here, "Install packages with uv", SAID)
+    assert "compared_with set to [1, 2]" in save(compared_with=[1])
+    assert "Saved fact 3" in save(compared_with=[1, 2])
+
+
+def test_the_same_text_is_compared_only_with_another_place(store, tmp_path):
+    here = str(tmp_path)
+    store.add_fact(here, "codex", "Uses uv", SAID)
+    save = partial(facts.save, store, "codex", here, "Uses uv", "uv.lock")
+    assert "Saved fact 1" in save(), "this only renews the evidence"
+
+    wider = save(everywhere=True)
+    assert wider.startswith("NOT SAVED YET")
+    assert "change_fact with everywhere set to true" in wider
+    assert "exception for one project" in wider
+    assert len(store.list_facts(here)) == 1
+
+
+def test_a_fact_of_another_project_does_not_stop_a_save(store, tmp_path):
+    store.add_fact(BLOG, "codex", "Uses npm", SAID)
+    assert "Saved" in facts.save(store, "codex", str(tmp_path), "Uses npm", SAID, everywhere=True)
+
+
+def test_a_refused_fact_is_refused_before_it_is_compared(store, tmp_path):
+    here = str(tmp_path)
+    store.add_fact(here, "codex", "Uses uv", SAID)
+    with pytest.raises(RecallError, match="needs evidence"):
+        facts.save(store, "codex", here, "Uses uv and pip", " ")
+    assert KEY not in facts.save(store, "codex", here, f"The uv key is {KEY}", SAID)
+
+
+def test_a_changed_text_is_checked_against_the_others(store, tmp_path):
+    here = str(tmp_path)
+    store.add_fact(here, "codex", "Uses pip", SAID)
+    store.add_fact(here, "codex", "Install tools with poetry", SAID)
+    store.add_fact(here, "codex", "Ask before every commit", SAID)
+    warning = "If one now says the same or disagrees"
+    changed = facts.change(store, "codex", here, 1, "Install tools with uv", SAID)
+    ended = facts.end(store, "codex", here, 1, SAID, new_text="Install tools with pixi")
+    for answer in (changed, ended):
+        assert warning in answer
+        assert "Fact 2: Install tools with poetry" in answer
+        assert "commit" not in answer
+    assert warning not in facts.end(store, "codex", here, 2, SAID)
+
+
 @pytest.mark.skipif("RECALL_TEST_MODEL" not in os.environ, reason="downloads 55 MB")
 def test_facts_with_the_real_model(store, real_model):
     weights = "Parcel weights are stored in grams, because the carrier rejects kilograms."
@@ -262,3 +314,17 @@ def test_facts_with_the_real_model(store, real_model):
     for words in ("weight", "how heavy is a shipment?"):
         assert found(store, words)[0][:1] == [weights]
     assert found(store, "How do we bake bread")[0] == []
+
+
+@pytest.mark.skipif("RECALL_TEST_MODEL" not in os.environ, reason="downloads 55 MB")
+def test_saving_with_the_real_model(store, real_model, tmp_path):
+    here = str(tmp_path)
+    store.add_fact(here, "codex", "Ask before every commit.", SAID)
+    save = partial(facts.save, store, "codex", here, evidence=SAID)
+    # The same, and the opposite, without a word in common.
+    for text in (
+        "The user wants to approve changes before they enter the git history.",
+        "You may save work to git whenever you like.",
+    ):
+        assert "Fact 1: Ask before every commit." in save(text)
+    assert "Saved fact 2" in save("Customers can order without an account.")

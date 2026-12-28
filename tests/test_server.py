@@ -273,12 +273,35 @@ async def test_a_fact_needs_evidence(claude):
     assert "no facts" in await claude.call("search_facts")
 
 
-async def test_similar_facts_are_pointed_out(claude):
+async def test_a_close_fact_is_compared_before_saving(claude, codex, user):
     await claude.call("save_fact", text="Install packages with pip", evidence=SAID)
     await claude.call("save_fact", text="Never use tabs", evidence=SAID)
-    saved = await claude.call("save_fact", text="Never install packages globally", evidence=SAID)
-    assert "Fact 1: Install packages with pip" in saved
-    assert "Never use tabs" not in saved
+    new = {"text": "Never install packages globally", "evidence": SAID}
+
+    answer = await codex.call("save_fact", **new)
+    assert answer.startswith("NOT SAVED YET: Never install packages globally")
+    assert "Fact 1: Install packages with pip (in this project," in answer
+    assert "compared_with set to [1]" in answer
+    assert "tabs" not in answer
+    assert "globally" not in await codex.call("search_facts")
+
+    assert "Saved fact 3" in await codex.call("save_fact", **new, compared_with=[1])
+    assert user.questions == [], "comparing is the assistant's work, not the user's"
+
+
+async def test_one_answer_settles_a_conflict(claude):
+    await claude.call("save_fact", text="Install packages with pip", evidence=SAID)
+    uv = "Install packages with uv"
+    assert "NOT SAVED YET" in await claude.call("save_fact", text=uv, evidence=SAID)
+    await claude.call("end_fact", fact_id=1, evidence=SAID, new_text=uv)
+    # What ended does not stand in the way, but going back to it is worth a word.
+    assert "true until" not in await claude.call("save_fact", text="Ask first", evidence=SAID)
+    again = await claude.call(
+        "save_fact", text="Install packages with pip!", evidence=SAID, compared_with=[2]
+    )
+    assert "Saved fact 4" in again
+    assert "These stopped being true before." in again
+    assert "Fact 1, NO LONGER TRUE: Install packages with pip (" in again
 
 
 async def test_facts_of_another_project_are_out_of_reach(claude, tmp_path):
