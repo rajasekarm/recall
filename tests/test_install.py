@@ -51,6 +51,8 @@ def test_both_assistants_are_connected(home):
         "allow": [
             "mcp__recall__save_task",
             "mcp__recall__resume_task",
+            "mcp__recall__task_versions",
+            "mcp__recall__undo_task",
             "mcp__recall__search_history",
             "mcp__recall__search_facts",
             "mcp__recall__save_fact",

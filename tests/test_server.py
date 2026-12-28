@@ -219,6 +219,8 @@ async def test_what_an_assistant_is_told(claude):
     assert set(tools) == {
         "save_task",
         "resume_task",
+        "task_versions",
+        "undo_task",
         "search_history",
         "save_fact",
         "change_fact",
@@ -548,3 +550,25 @@ async def test_a_finished_task_is_the_moment_to_offer_a_howto(claude):
     finished = await claude.call("save_task", task_id=1, version=2, status="done")
     assert "save_howto" not in created + updated
     assert "call save_howto with the steps that worked" in finished
+
+
+async def test_a_task_goes_back_without_a_question(claude, codex, user, tmp_path):
+    await claude.call("save_task", **LOGIN, failed="Library X: not async")
+    await codex.call("save_task", task_id=1, version=1, goal="Wrong", failed="Port 80 is taken")
+
+    assert "Goal: Wrong" in await codex.call("task_versions", task_id=1)
+    assert LOGIN["goal"] in await codex.call("task_versions", task_id=1, version=1)
+    refused = await codex.call("undo_task", fails=True, task_id=1, version=1, back_to=1)
+    assert "Nothing was changed" in refused
+    elsewhere = str(tmp_path)
+    await codex.call("undo_task", fails=True, folder=elsewhere, task_id=1, version=2, back_to=1)
+
+    answer = await codex.call("undo_task", task_id=1, version=2, back_to=1)
+    assert "not the code" in answer
+    assert "add it again with save_task:\nPort 80 is taken" in answer
+    assert "version 3 for the next update" in answer
+    assert user.questions == []
+    assert LOGIN["goal"] in await claude.call("resume_task")
+    tools = {tool.name: tool for tool in (await codex.client.list_tools()).tools}
+    assert tools["task_versions"].annotations.read_only_hint
+    assert not tools["undo_task"].annotations.destructive_hint
