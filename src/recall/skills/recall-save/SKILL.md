@@ -31,13 +31,16 @@ ask which ones to keep.
 
 ## 3. Save it
 
-Call Recall's `search_facts` first, with the subject in `words`. Then use the full path of the
-folder you are working in:
+Use the full path of the folder you are working in:
 
 - For something new, call `save_fact`. Nothing asks the user to approve it, so if it was your own
   idea, ask them first and wait for a yes.
-- If a saved fact covers the same subject, find out which of these it is, and ask if you cannot
-  tell:
+- If it answers `NOT SAVED YET`, it shows facts that are close. Compare each one with yours:
+  - It says the same: do not save yours. Tell the user that it was remembered already.
+  - It fits next to yours: call `save_fact` again as the answer says, without telling the user.
+  - It disagrees with yours: only one can stay, so go on with the next point.
+- If you already know that a saved fact is no longer right, do not call `save_fact`. Find out which
+  of these it is, and ask if you cannot tell:
   - It was true, and then something changed: call `end_fact` with its `fact_id`, and give what is
     true now in `new_text`. That saves the new fact too, so do not call `save_fact`. Say in
     `true_until` when it changed, only as exactly as the user or the project tells you. "Last

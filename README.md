@@ -86,11 +86,16 @@ Code or `$recall-save` in Codex.
 - **Saving is seamless.** When you ask an assistant to remember something, it saves it without a
   prompt and says in one line what it saved. If it is the assistant's own idea, it should ask
   you in the conversation first. That is an instruction it follows, not a lock.
+- **Nothing twice, and nothing that disagrees.** Before a new fact is saved, Recall shows the
+  assistant the saved ones about something close, and the assistant compares them. If one says the
+  same, nothing new is saved. If one disagrees, it asks for your yes to replace it. If they fit
+  together, the new one is saved, and you notice nothing. The assistant judges, so it can be wrong.
 - **Changing, ending or forgetting a fact takes your yes.** Claude Code asks because of a permission
   rule. In Codex, Recall asks the question itself, so neither Codex's automatic reviewer nor
   "Always allow" can answer for you. Where Codex cannot show the question, nothing is changed:
   with approvals off, and in `codex exec`.
-- **A fact is for one project** unless you say that it is for all of them.
+- **A fact is for one project** unless you say that it is for all of them. If you want an
+  exception in one project, both facts stay, and the one for the project counts there.
 - **New sessions start with your facts**, up to about 1,500 tokens of them. If they do
   not all fit, the list leaves out the evidence first. Search finds the rest, by word and by
   meaning, so "weight" finds a fact about "weights".
@@ -214,6 +219,6 @@ uv run ruff format .      # tidy the layout
 | `uv.lock` | The exact library versions, so every machine gets the same ones |
 | `src/recall/` | The code |
 | `tests/` | The tests |
-| `evals/` | Measures how well search works: `uv run python evals/search.py` |
+| `evals/` | Measures how well search works, `uv run python evals/search.py`, and how often a repeated or conflicting fact is missed, `uv run python evals/saves.py` |
 | `install.sh` | The installer that people download |
 | `.github/workflows/tests.yml` | Runs the tests on Linux and macOS for each pull request |

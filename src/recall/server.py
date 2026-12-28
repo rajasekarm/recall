@@ -48,6 +48,8 @@ you saved.
 it, and call save_fact only after a yes. Do not ask about what the code or its documents say.
 - If a fact was true and something changed, call end_fact, and give what is true now as new_text. \
 If it was wrong from the start, call change_fact. Do not save a second one that disagrees.
+- save_fact may answer that it has not saved yet, and show facts that are close. Compare them and \
+do what it says, so that nothing is kept twice and no two facts disagree.
 - If you were not shown any facts from Recall in this session, call search_facts before you \
 start on a task.
 
@@ -408,15 +410,25 @@ def build_server(assistant: str) -> MCPServer:
             bool,
             Field(description="True only if it holds in all the user's projects, not just this"),
         ] = False,
+        compared_with: Annotated[
+            list[int] | None,
+            Field(
+                description="Leave out at first. If the answer shows close facts and this one can "
+                "stay next to all of them, their numbers"
+            ),
+        ] = None,
     ) -> str:
         """Remember something new for every later session of Claude Code and Codex.
 
         Only call this when the user asked you to remember it, or said yes when you offered.
         Then say in one line what you saved. For preferences, rules and decisions, not for the
-        progress of a task. Do not put passwords or keys in it. Recall adds the date itself.
+        progress of a task. Do not put passwords or keys in it. Recall adds the date itself. If
+        the answer starts with NOT SAVED YET, compare the facts it shows and do what it says.
         """
         with _store() as store:
-            return facts.save(store, assistant, folder, text, evidence, everywhere)
+            return facts.save(
+                store, assistant, folder, text, evidence, everywhere, compared_with or ()
+            )
 
     @server.tool(
         structured_output=False,

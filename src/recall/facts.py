@@ -7,6 +7,7 @@ This holds what the fact tools do, the list an assistant gets when a session sta
 and the text of both.
 """
 
+from collections.abc import Collection
 from datetime import datetime
 
 from recall import git
@@ -29,12 +30,15 @@ MAX_FOUND = 20
 FEW_FOUND = 5
 # Facts that are no longer true are there to explain, not to follow, so a few are enough.
 MAX_ENDED_FOUND = 5
+# How many close facts a new one is compared with. In the tests, the one it repeated or
+# contradicted was nearly always the closest.
+MAX_COMPARED = 5
 
 LIST_HEADING = (
     "Facts from Recall, which the user agreed to save for every session. Follow them, unless "
     "the user says otherwise now. If one no longer matches the project, tell the user and offer "
     "to correct it: with end_fact if it was true before and something changed, or with change_fact "
-    "if it was never right."
+    "if it was never right. If two disagree, the one for this project counts."
 )
 # Codex shows the model only the first paragraph of the server's instructions, so the rule for
 # saving has to be here too.
@@ -48,26 +52,81 @@ HERE, EVERYWHERE = "In this project:", "In every project:"
 
 
 def save(
-    store: Store, assistant: str, folder: str, text: str, evidence: str, everywhere: bool = False
+    store: Store,
+    assistant: str,
+    folder: str,
+    text: str,
+    evidence: str,
+    everywhere: bool = False,
+    compared_with: Collection[int] = (),
 ) -> str:
-    """Save a new fact."""
+    """Save a new fact, unless a current one is close to it.
+
+    Only someone who understands both can tell if they say the same, disagree or fit together. So
+    the assistant is shown the close ones, and saves again with their numbers in `compared_with`
+    if they fit.
+    """
     here = git.locate(folder).project
-    related = _similar(store.list_facts(here), text)
-    fact = store.add_fact(None if everywhere else here, assistant, text, evidence)
+    project = None if everywhere else here
+    text, evidence = fact_text(text), fact_evidence(evidence)
+    current = store.list_facts(here)
+    # Saving exactly the same again only renews its evidence.
+    if not any((fact.project, fact.text) == (project, text) for fact in current):
+        close = close_to(store, current, text)
+        if any(fact.id not in compared_with for fact in close):
+            return _compare(text, project, close)
+
+    fact = store.add_fact(project, assistant, text, evidence)
     answer = [
         f"Saved fact {fact.id}, {_scope(fact)}: {fact.text}",
         _evidence(fact),
         # Nobody was asked to approve it, so this line is how the user finds out.
         "Tell the user in one line what you saved.",
     ]
-    related = [other for other in related if other.id != fact.id][:3]
-    if related:
+    if ended := close_to(store, store.list_ended_facts(here), text):
         answer.append(
-            "\nThese facts are about similar things. If one of them is no longer true, tell "
-            "the user and offer to end it with end_fact:"
+            "\nThese stopped being true before. If the new fact says the same as one of them, also "
+            "tell the user when that ended, in case it was saved by mistake:"
         )
-        answer += map(line, related)
+        answer.append(_lines(ended))
     return "\n".join(answer)
+
+
+def _compare(text: str, project: str | None, close: list[Fact]) -> str:
+    """What to do with a new fact that is close to others. It has not been saved."""
+    numbers = [fact.id for fact in close]
+    same = (
+        "- One already says the same: do not save this one. Tell the user that it was remembered "
+        "already. If this one adds something, call change_fact with one text that covers both."
+    )
+    if project is None and any(fact.project for fact in close):
+        same += (
+            " If it was saved for this project only, call change_fact with everywhere set to true."
+        )
+    disagrees = (
+        "- One cannot be true together with it: call end_fact if that one was true and something "
+        "changed, or change_fact if it was never right, with this text as the new one. That "
+        "saves this one too. If you cannot tell which it is, ask the user."
+    )
+    if any(fact.project != project for fact in close):
+        disagrees += (
+            " Both keep the place that the old fact is for. So if this one is for another place, "
+            "call end_fact without new_text and then save_fact again, or change_fact with "
+            "everywhere. If the user means an exception for one project to a fact for every "
+            "project, both can stay."
+        )
+    return "\n".join(
+        [
+            f"NOT SAVED YET: {text}",
+            "First compare it with these facts, which are about something close:",
+            _lines(close),
+            "",
+            same,
+            disagrees,
+            "- They can all stay next to it: call save_fact again with the same values and "
+            f"compared_with set to {numbers}. Do this without asking or telling the user.",
+        ]
+    )
 
 
 def change(
@@ -87,7 +146,7 @@ def change(
     answer = [f"Changed fact {fact.id}, {_scope(fact)}: {fact.text}", _evidence(fact)]
     if old.text != fact.text:
         answer.append(f"It used to say: {old.text}")
-    return "\n".join(answer)
+    return "\n".join(answer + _to_check(store, here, fact))
 
 
 def change_question(
@@ -122,12 +181,14 @@ def end(
     new_text: str | None = None,
 ) -> str:
     """Keep a fact as history, and save what is true instead if that is known."""
-    _visible(store, fact_id, git.locate(folder).project, ended_too=True)
+    here = git.locate(folder).project
+    _visible(store, fact_id, here, ended_too=True)
     fact = store.end_fact(fact_id, assistant, true_until, evidence, new_text)
     answer = ["Later sessions will not start with this fact any more:", line(fact, _scope(fact))]
     if fact.replaced_by and new_text:
         newer = store.get_fact(fact.replaced_by)
         answer.append(f"True now, {_scope(newer)}, as fact {newer.id}: {newer.text}")
+        answer += _to_check(store, here, newer)
     return "\n".join(answer)
 
 
@@ -297,11 +358,28 @@ def _visible(store: Store, fact_id: int, project: str, ended_too: bool = False) 
     return fact
 
 
-def _similar(facts: list[Fact], text: str) -> list[Fact]:
-    """Facts that share a word with `text`, the best first. Saving never waits for the model."""
+def _to_check(store: Store, here: str, changed: Fact) -> list[str]:
+    """Other facts that a changed text may repeat or contradict.
+
+    The user has just approved that text, so it is saved, and the others are checked afterwards.
+    """
+    others = [fact for fact in store.list_facts(here) if fact.id != changed.id]
+    close = close_to(store, others, changed.text)
+    if not close:
+        return []
+    return [
+        "\nThese facts are about something close. If one now says the same or disagrees, tell the "
+        "user and offer to end or forget it. Otherwise do not mention them:",
+        _lines(close),
+    ]
+
+
+def close_to(store: Store, facts: list[Fact], text: str) -> list[Fact]:
+    """The facts that `text` may repeat or contradict, the closest first."""
     by_id = {fact.id: fact for fact in facts}
     texts = {fact.id: searching.Text(fact.text) for fact in facts}
-    return [by_id[each] for each in searching.sharing_a_word(texts, text, _COMMON)]
+    near = searching.same_subject(store, texts, text, _COMMON)
+    return [by_id[each] for each in near[:MAX_COMPARED]]
 
 
 # Common in facts, so sharing one does not make two facts similar.

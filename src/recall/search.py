@@ -15,6 +15,9 @@ from recall.store import RecallError, Store, word_query
 # is further away is never left out, only shown as unlikely. Measured by evals/search.py, and
 # only right for this model.
 CLOSE = 0.22
+# Up to this distance, two facts are about the same thing. They may say the same, disagree or fit
+# together, and distance cannot tell which. Measured by evals/saves.py.
+SAME_SUBJECT = 0.20
 
 # A word that looks like a name from code: SQLITE_BUSY, store.py, ERR-42, useEffect, S3.
 _NAME = re.compile(r"[\w./:-]*(?:\w[_./:-]\w|\d|[a-z][A-Z]|[A-Z]{2})[\w./:-]*")
@@ -102,12 +105,7 @@ def rank(
 def among(store: Store, texts: dict[int, Text], query: str, common: Iterable[str] = ()) -> Ranking:
     """Order these texts by how well they fit the query."""
     embedder = model(store)
-    distances = {}
-    if embedder:
-        wanted = embedder.embed(query)
-        distances = {
-            each: _distance(wanted, _vector(embedder, text.meaning)) for each, text in texts.items()
-        }
+    distances = _distances(embedder, texts, query) if embedder else {}
     with closing(_word_index(texts)) as index:
         return rank(
             query,
@@ -116,6 +114,22 @@ def among(store: Store, texts: dict[int, Text], query: str, common: Iterable[str
             len(texts),
             common,
         )
+
+
+def same_subject(
+    store: Store, texts: dict[int, Text], text: str, common: Iterable[str] = ()
+) -> list[int]:
+    """Ids of the texts about the same thing as `text`, the closest first.
+
+    Without the model, those are the ones that share a word with it.
+    """
+    if not texts:
+        return []
+    if embedder := model(store):
+        distances = _distances(embedder, texts, text)
+        near = [each for each in distances if distances[each] <= SAME_SUBJECT]
+        return sorted(near, key=lambda each: distances[each])
+    return sharing_a_word(texts, text, common)
 
 
 def sharing_a_word(texts: dict[int, Text], text: str, common: Iterable[str] = ()) -> list[int]:
@@ -142,6 +156,13 @@ def _match(index: sqlite3.Connection, words: list[str], every_word: bool) -> lis
         (word_query(words, every_word),),
     )
     return [row[0] for row in rows]
+
+
+def _distances(embedder: embedding.Embedder, texts: dict[int, Text], text: str) -> dict[int, float]:
+    wanted = embedder.embed(text)
+    return {
+        each: _distance(wanted, _vector(embedder, other.meaning)) for each, other in texts.items()
+    }
 
 
 @cache

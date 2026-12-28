@@ -19,15 +19,8 @@ from recall.store import Location, Store
 
 
 def main() -> None:
-    model = embedding.model_folder()
     with tempfile.TemporaryDirectory() as home:
-        os.environ["RECALL_HOME"] = home
-        if model.is_dir():
-            embedding.model_folder().parent.mkdir()
-            embedding.model_folder().symlink_to(model)
-        else:
-            embedding.download()
-        embedding.load()
+        install_model(home)
         print(f"{'':24}{'First':>8}{'Top five':>10}{'Missed':>8}{'False match':>13}")
         for name, tasks, not_in_tasks, known, not_in_facts in cases.SETS:
             with Store() as store:
@@ -60,6 +53,18 @@ def main() -> None:
                     [(question, text) for text, questions in known for question in questions],
                     not_in_facts,
                 )
+
+
+def install_model(home: str) -> None:
+    """Use this folder instead of your own, with the model that you have or a new download."""
+    model = embedding.model_folder()
+    os.environ["RECALL_HOME"] = home
+    if model.is_dir():
+        embedding.model_folder().parent.mkdir()
+        embedding.model_folder().symlink_to(model)
+    else:
+        embedding.download()
+    embedding.load()
 
 
 def measure(
