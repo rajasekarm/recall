@@ -9,6 +9,7 @@ from mcp import Client, StdioServerParameters
 from mcp.shared.exceptions import MCPError
 from mcp.types import ElicitResult
 
+from recall import howtos
 from recall.server import INSTRUCTIONS, build_server
 from recall.store import Store
 
@@ -463,18 +464,38 @@ async def test_codex_users_see_the_whole_howto_before_it_is_saved(codex, user):
     await codex.call("save_howto", **RELEASE)
     [question] = user.questions
     # Codex shows only the start of a question that is taller than the window.
-    assert question.message.startswith('If you cannot see the last line, "End of the how-to."')
-    assert question.message.endswith("\n\nEnd of the how-to.")
+    assert question.message.startswith('If you cannot see the last line, "End of the question."')
+    assert question.message.endswith("\n\nEnd of the question.")
     assert "In this project: Release a new version" in question.message
     for text in RELEASE.values():
         assert text in question.message
 
 
+async def test_pressing_enter_changes_nothing(codex, user):
+    """Codex selects the first answer, and may not show all of the question."""
+    await codex.call("save_howto", **RELEASE)
+    await codex.call("save_fact", text="Use tabs", evidence=SAID)
+    long = {"text": "x " * 200, "evidence": SAID}
+    await codex.call("change_fact", fact_id=1, **long)
+    await codex.call("forget_fact", fact_id=1)
+    for question in user.questions:
+        assert question.requested_schema["properties"]["answer"]["enum"] == ["No", "Yes"]
+    assert user.questions[1].message.endswith("\n\nEnd of the question.")
+
+
+async def test_the_result_comes_before_the_question(claude):
+    """The order is in every text that may be the only one a model has read so far."""
+    tools = {tool.name: tool for tool in (await claude.client.list_tools()).tools}
+    texts = (tools["save_howto"].description, INSTRUCTIONS, howtos.HOW_TO_SAVE, howtos.OFFER)
+    for text in texts:
+        assert "your result" in " ".join(text.split())
+
+
 async def test_a_short_question_is_only_the_question(codex, user):
     await codex.call("save_howto", **RELEASE)
-    await codex.call("change_howto", howto_id=1, name="Release", evidence=SAID)
-    assert user.questions[-1].message.startswith("Change how-to 1")
-    assert "End of the how-to" not in user.questions[-1].message
+    await codex.call("forget_howto", howto_id=1)
+    assert user.questions[-1].message.startswith("Forget this")
+    assert "End of the question" not in user.questions[-1].message
 
 
 async def test_codex_saves_no_howto_without_a_yes(codex, user):
