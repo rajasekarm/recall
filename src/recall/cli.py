@@ -102,11 +102,14 @@ def run_tasks(options: argparse.Namespace) -> int:
 def run_search(options: argparse.Namespace) -> int:
     with Store() as store:
         project = None if options.all else git.locate(Path.cwd()).project
-        found = history.find(store, project, " ".join(options.words))
-    if not found:
-        print("No earlier tasks like this." + ("" if options.all else " Try: --all"))
-    for task in found:
-        print(handoff.summary(task) + (f" in {task.project}" if options.all else ""))
+        matches, others = history.find(store, project, " ".join(options.words))
+    if not matches:
+        print("No earlier task clearly fits." + ("" if options.all else " Try: --all"))
+    for heading, found in ((None, matches), ("Probably about something else:", others)):
+        if found and heading:
+            print(f"\n{heading}")
+        for task in found:
+            print(handoff.summary(task) + (f" in {task.project}" if options.all else ""))
     return 0
 
 

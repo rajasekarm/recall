@@ -1,11 +1,13 @@
 """Facts in the store: what is kept, what is replaced, and who gets to see it."""
 
+import os
 import sqlite3
 import time
 
+import numpy
 import pytest
 
-from recall import facts
+from recall import embedding, facts
 from recall import store as store_module
 from recall.store import FactNotFound, Location, RecallError, Store
 
@@ -146,3 +148,50 @@ def test_tasks_and_log_survive_the_upgrade(recall_home, monkeypatch):
         assert store.list_log(SHOP, 10) == log
         store.add_fact(SHOP, "codex", "Uses uv", SAID)
         assert texts(store) == ["Uses uv"]
+
+
+def found(store, words):
+    matches, others = facts.find(store, store.list_facts(SHOP), words)
+    return [fact.text for fact in matches], [fact.text for fact in others]
+
+
+@pytest.mark.parametrize("words", ["weight", "WEIGHTS", "parcel weighting"])
+def test_other_forms_of_a_word_are_found_without_the_model(store, words):
+    store.add_fact(SHOP, "codex", "Parcel weights are stored in grams", SAID)
+    store.add_fact(SHOP, "codex", "Uses uv", SAID)
+    assert found(store, words) == (["Parcel weights are stored in grams"], [])
+
+
+@pytest.mark.parametrize("words", ['"', "AND OR NOT", "a* (b", "_", "how did we", "col:umn", "é"])
+def test_odd_searches_do_not_fail(store, words):
+    store.add_fact(SHOP, "codex", "Uses uv", SAID)
+    found(store, words)
+
+
+def test_a_fact_is_found_by_meaning(store, monkeypatch, tmp_path):
+    class Model:
+        name = "fake"
+
+        def embed(self, text):
+            about_mail = any(word in text.lower() for word in ("mail", "letter"))
+            return numpy.array([about_mail, not about_mail], numpy.float32).tobytes()
+
+    monkeypatch.setattr(embedding, "load", Model)
+    store.add_fact(SHOP, "codex", "Uses uv", SAID)
+    store.add_fact(SHOP, "codex", "Mail goes out at noon", SAID)
+    assert found(store, "letters") == (["Mail goes out at noon"], ["Uses uv"])
+
+    general = store.add_fact(None, "codex", "Mail goes out at noon", SAID)
+    answer = facts.search(store, str(tmp_path), "penguins")
+    assert answer.startswith("No saved fact clearly fits, out of 1.")
+    assert f"Probably about something else:\n- Fact {general.id}: Mail goes out at noon" in answer
+
+
+@pytest.mark.skipif("RECALL_TEST_MODEL" not in os.environ, reason="downloads 55 MB")
+def test_facts_with_the_real_model(store, real_model):
+    weights = "Parcel weights are stored in grams, because the carrier rejects kilograms."
+    store.add_fact(SHOP, "codex", weights, SAID)
+    store.add_fact(SHOP, "codex", "Use uv, not pip, to install Python packages.", SAID)
+    for words in ("weight", "how heavy is a shipment?"):
+        assert found(store, words)[0][:1] == [weights]
+    assert found(store, "How do we bake bread")[0] == []

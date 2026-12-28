@@ -471,15 +471,13 @@ class Store:
         """Ids of the tasks that contain the words, the best match first."""
         if not words:
             return []
-        # In quotes, a word is only text, and SQLITE_BUSY means "sqlite" followed by "busy".
-        quoted = ['"' + word.replace('"', '""') + '"' for word in words]
         rows = self.db.execute(
             """
             SELECT tasks.id FROM task_words JOIN tasks ON tasks.id = task_words.rowid
             WHERE task_words MATCH :query AND (:project IS NULL OR project = :project)
             ORDER BY bm25(task_words), tasks.id DESC
             """,
-            {"query": (" AND " if every_word else " OR ").join(quoted), "project": project},
+            {"query": word_query(words, every_word), "project": project},
         )
         return [row["id"] for row in rows]
 
@@ -807,6 +805,13 @@ def fact_text(text: str) -> str:
             "Shorten it, or split it into separate facts."
         )
     return text
+
+
+def word_query(words: list[str], every_word: bool) -> str:
+    """What to give to SQLite's word index to find these words."""
+    # In quotes, a word is only text, and SQLITE_BUSY means "sqlite" followed by "busy".
+    quoted = ['"' + word.replace('"', '""') + '"' for word in words]
+    return (" AND " if every_word else " OR ").join(quoted)
 
 
 def fact_evidence(text: str) -> str:

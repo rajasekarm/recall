@@ -78,7 +78,8 @@ Code or `$recall-save` in Codex.
   with approvals off, and in `codex exec`.
 - **A fact is for one project** unless you say that it is for all of them.
 - **New sessions start with your facts**, up to about 1,500 tokens of them. If they do
-  not all fit, the list leaves out the evidence first. Search finds everything.
+  not all fit, the list leaves out the evidence first. Search finds the rest, by word and by
+  meaning, so "weight" finds a fact about "weights".
 - **Every fact has evidence and a date**: what you said, a file, or a command's result, and the
   day it was saved. Facts saved by an older Recall show "none recorded" until you ask an
   assistant to add it.
@@ -96,6 +97,9 @@ something. You can also ask, such as "how did we fix the database lock?", or run
   before this feature.
 - **By name and by meaning.** A task with the exact name you ask for, such as `SQLITE_BUSY`, comes
   first. After it come the ones closest in meaning, even if they use other words.
+- **It says when nothing fits.** The closest tasks are still listed by title, because it cannot
+  always tell: in tests with made-up tasks and facts, it missed the fit for about 1 in 12 questions
+  that had an answer, and saw one for about half of those that had none.
 - **It runs on your machine.** The search model is
   [Granite Embedding Small R2](https://huggingface.co/ibm-granite/granite-embedding-small-english-r2)
   from IBM. It is made for English. If it is missing, search still compares words.
@@ -161,5 +165,6 @@ uv run ruff format .      # tidy the layout
 | `uv.lock` | The exact library versions, so every machine gets the same ones |
 | `src/recall/` | The code |
 | `tests/` | The tests |
+| `evals/` | Measures how well search works: `uv run python evals/search.py` |
 | `install.sh` | The installer that people download |
 | `.github/workflows/tests.yml` | Runs the tests on Linux and macOS for each pull request |

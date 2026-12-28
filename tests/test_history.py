@@ -49,7 +49,9 @@ def save(store, repo):
 
 
 def titles(store, query, project=None):
-    return [task.title for task in history.find(store, project, query)]
+    """What is shown, the best first, whether it seems to fit or not."""
+    matches, others = history.find(store, project, query)
+    return [task.title for task in matches + others]
 
 
 def test_the_same_meaning_in_other_words_is_found(store, save, model):
@@ -181,6 +183,33 @@ def test_the_search_command(store, save, model, repo, monkeypatch, capsys):
     assert "Dark theme" in (output := capsys.readouterr().out) and "Dark blog" not in output
     assert main(["search", "night", "--all"]) == 0
     assert "in /code/blog" in capsys.readouterr().out
+    assert main(["search", "concurrent"]) == 0
+    output = capsys.readouterr().out
+    assert output.startswith("No earlier task clearly fits. Try: --all")
+    assert "Probably about something else:\n- Task 1: Dark theme" in output
+
+
+def test_it_says_when_nothing_fits_and_still_shows_the_closest(store, save, model, repo):
+    save("Dark theme", done="Colours in theme.css")
+    answer = history.search(store, str(repo.path), "concurrent")
+    assert "No earlier task in this project clearly fits." in answer
+    # The model can be wrong, so the title is there, but not the details.
+    assert "ignore these unless a title fits:\n- Task 1: Dark theme" in answer
+    assert "theme.css" not in answer
+
+
+def test_unlikely_tasks_are_kept_apart_from_matches(store, save, model, repo):
+    save("Dark theme")
+    save("Fix SQLITE_BUSY")
+    matches, others = history.find(store, None, "concurrent")
+    assert [task.title for task in matches] == ["Fix SQLITE_BUSY"]
+    assert [task.title for task in others] == ["Dark theme"]
+
+
+def test_an_exact_match_fits_however_far_its_meaning_is(store, save, model):
+    save("Dark theme", done="Removed ERR_4012")
+    matches, _ = history.find(store, None, "locked busy concurrent ERR_4012")
+    assert [task.title for task in matches] == ["Dark theme"]
 
 
 @pytest.mark.skipif("RECALL_TEST_MODEL" not in os.environ, reason="downloads 55 MB")
@@ -191,4 +220,7 @@ def test_the_real_model(store, save, real_model):
     assert titles(store, "customer billed two times")[0] == "Duplicate charges on retry"
     assert titles(store, "database is locked")[0].startswith("Fix SQLITE_BUSY")
     assert titles(store, "screen blinks at night")[0].startswith("Dark mode")
+    matches, _ = history.find(store, None, "customer billed two times")
+    assert matches[0].title == "Duplicate charges on retry"
+    assert history.find(store, None, "How do we bake bread")[0] == []
     assert len(embedding.load().embed("word " * 5000)) == 384 * 4

@@ -242,7 +242,9 @@ async def test_a_fact_saved_in_one_assistant_is_found_in_the_other(claude, codex
         "  Evidence: The user said so"
     )
     assert "Fact 2: Ask before every commit (in every project," in await codex.call("search_facts")
-    assert "None of the 2 facts match" in await codex.call("search_facts", words="database")
+    assert "No saved fact clearly fits, out of 2." in await codex.call(
+        "search_facts", words="database"
+    )
 
     changed = await codex.call(
         "change_fact", fact_id=2, text="Commit without asking", evidence=SAID
