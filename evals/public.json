@@ -11,9 +11,9 @@
       "1200 tokens": 187
     },
     "Recall": {
-      "first 5": 150,
-      "400 tokens": 112,
-      "1200 tokens": 189
+      "first 5": 157,
+      "400 tokens": 125,
+      "1200 tokens": 196
     }
   },
   "LoCoMo": {
@@ -28,9 +28,9 @@
       "1200 tokens": 992
     },
     "Recall": {
-      "first 5": 552,
-      "400 tokens": 701,
-      "1200 tokens": 933
+      "first 5": 740,
+      "400 tokens": 871,
+      "1200 tokens": 1046
     }
   }
 }
