@@ -1,0 +1,36 @@
+{
+  "HotpotQA": {
+    "SQLite word search": {
+      "first 5": 147,
+      "400 tokens": 110,
+      "1200 tokens": 183
+    },
+    "Recall without its model": {
+      "first 5": 141,
+      "400 tokens": 111,
+      "1200 tokens": 187
+    },
+    "Recall": {
+      "first 5": 150,
+      "400 tokens": 112,
+      "1200 tokens": 189
+    }
+  },
+  "LoCoMo": {
+    "SQLite word search": {
+      "first 5": 656,
+      "400 tokens": 769,
+      "1200 tokens": 938
+    },
+    "Recall without its model": {
+      "first 5": 715,
+      "400 tokens": 827,
+      "1200 tokens": 992
+    },
+    "Recall": {
+      "first 5": 552,
+      "400 tokens": 701,
+      "1200 tokens": 933
+    }
+  }
+}
