@@ -67,6 +67,14 @@ def test_an_exact_name_goes_before_a_closer_meaning(store, save, model):
     assert titles(store, "dark night theme ERR_4012")[0] == "Clean up"
 
 
+def test_shared_words_outweigh_a_slightly_closer_meaning(store, save, model):
+    save("Dark theme")
+    save("Dark night theme", done="Checkout was busy, and showed the basket and coupon")
+    # "payments" is in neither, so no task has the exact words.
+    question = "dark checkout basket coupon payments"
+    assert titles(store, question)[0] == "Dark night theme"
+
+
 def test_without_the_model_words_still_work(store, save):
     save("Dark theme")
     save("Fix the export", failed="The xlsx library used too much memory")

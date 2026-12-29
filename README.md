@@ -196,9 +196,10 @@ something. You can also ask, such as "how did we fix the database lock?", or run
 - **Nothing to fill in.** Whatever was saved during a task is its history, including tasks from
   before this feature.
 - **By name and by meaning.** A task with the exact name you ask for, such as `SQLITE_BUSY`, comes
-  first. After it come the ones closest in meaning, even if they use other words.
+  first. After it come the ones closest in meaning, even if they use other words. Rare words
+  that a task shares with your question move it up.
 - **It says when nothing fits.** The closest tasks are still listed by title, because it cannot
-  always tell: in tests with made-up tasks and facts, it missed the fit for about 1 in 12 questions
+  always tell: in tests with made-up tasks and facts, it missed the fit for about 1 in 16 questions
   that had an answer, and saw one for about half of those that had none.
 - **It runs on your machine.** The search model is
   [Granite Embedding Small R2](https://huggingface.co/ibm-granite/granite-embedding-small-english-r2)

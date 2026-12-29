@@ -1,5 +1,6 @@
 """How a search is ranked, for all kinds of memory: exact matches first, then meaning."""
 
+import math
 import re
 import sqlite3
 from collections.abc import Callable, Iterable
@@ -10,10 +11,14 @@ from functools import cache
 from recall import embedding
 from recall.store import RecallError, Store, word_query
 
-# Up to this distance, something is called a match. No distance separates right from wrong:
-# a question in other words can be as far from its answer as from something unrelated. So what
-# is further away is never left out, only shown as unlikely. Measured by evals/search.py, and
-# only right for this model.
+# How much a shared word counts next to meaning. Something with all the words of the question, or
+# all the rare ones, comes this much closer. More than this helps with chats and articles
+# (evals/public.py), but puts the right task or fact first less often (evals/search.py).
+SHARED_WORDS = 0.10
+# Up to this distance, less what shared words take off, something is called a match. No distance
+# separates right from wrong: a question in other words can be as far from its answer as from
+# something unrelated. So what is further away is never left out, only shown as unlikely.
+# Measured by evals/search.py, and only right for this model.
 CLOSE = 0.22
 # Up to this distance, two facts are about the same thing. They may say the same, disagree or fit
 # together, and distance cannot tell which. Measured by evals/saves.py.
@@ -78,12 +83,15 @@ def rank(
     each id is from the query. Without the model it is empty, and then any shared word counts.
 
     Vectors are good at meaning and bad at names: to them, ERR_4012 and ERR_4021 are nearly
-    the same. So something with the exact name you asked for always goes first.
+    the same. So something with the exact name you asked for always goes first. They also find
+    many short texts alike, so the rest goes by meaning and shared words together.
     """
     if not query.strip():
         raise RecallError("Say what to search for.")
     subject = words(query, common)
     some = match(subject, False)
+    shared = _shared(subject, match, len(distances))
+    score = {each: distances[each] - SHARED_WORDS * shared.get(each, 0) for each in distances}
     exact = set(match(subject, True))
     for name in _NAME.findall(query):
         exact |= set(match([name], True))
@@ -93,11 +101,31 @@ def rank(
     ranked = sorted(
         distances.keys() | exact | place.keys(),
         # What has no vector comes after the others, in the order of the word search.
-        key=lambda each: (each not in exact, distances.get(each, far), place.get(each, far)),
+        key=lambda each: (each not in exact, score.get(each, far), place.get(each, far)),
     )[:limit]
     # Something without a vector was found by a word, and there is no distance to doubt it.
-    matches = [each for each in ranked if each in exact or distances.get(each, 0) <= CLOSE]
+    matches = [each for each in ranked if each in exact or score.get(each, 0) <= CLOSE]
     return Ranking(matches, [each for each in ranked if each not in matches])
+
+
+def _shared(
+    subject: list[str], match: Callable[[list[str], bool], list[int]], count: int
+) -> dict[int, float]:
+    """How much of the question each id has in its own words, from 0 to 1.
+
+    A word that few of the `count` texts have says more than one that is everywhere. One that none
+    of them has counts most, so that a question in other words is left to the model.
+    """
+    found: dict[int, float] = {}
+    total = 0.0
+    for word in {word.casefold() for word in subject}:
+        ids = match([word], False)
+        # The usual weight in word search, "inverse document frequency".
+        weight = math.log(1 + (max(count - len(ids), 0) + 0.5) / (len(ids) + 0.5))
+        total += weight
+        for each in ids:
+            found[each] = found.get(each, 0) + weight
+    return {each: weight / total for each, weight in found.items()}
 
 
 # Facts and how-tos are indexed in memory for each search. A project has tens of them, not
