@@ -32,5 +32,19 @@
       "400 tokens": 871,
       "1200 tokens": 1046
     }
+  },
+  "LongMemEval-S": {
+    "SQLite word search": {
+      "first 5": 400,
+      "at least one": 455
+    },
+    "Recall without its model": {
+      "first 5": 403,
+      "at least one": 457
+    },
+    "Recall": {
+      "first 5": 414,
+      "at least one": 463
+    }
   }
 }
